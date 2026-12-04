@@ -626,3 +626,31 @@ func TestReadBodyDoesNotBlockVM(t *testing.T) {
 		t.Errorf("expected timer to fire during blocked read_body, got: %q", body)
 	}
 }
+
+// A yield under a C-call boundary (here a string.gsub callback) can't be
+// unwound through the Go frame that issued it, so it must surface as a Lua
+// error before any state is set, leaving a later read_body able to succeed.
+func TestYieldingBindingsRaiseAcrossCCallBoundary(t *testing.T) {
+	w, err := runLuaWithHTTPBody(t, "hello", `
+		local function across_boundary(fn)
+			local ok, err = pcall(string.gsub, "a", "a", fn)
+			assert(not ok, "expected an error")
+			assert(tostring(err):find("attempt to yield across C-call boundary", 1, true), tostring(err))
+		end
+
+		across_boundary(function() golapis.req.read_body() end)
+		across_boundary(function() golapis.http.request("http://127.0.0.1:1/") end)
+		across_boundary(function() golapis.socket.tcp():connect("127.0.0.1", 1) end)
+		across_boundary(function() golapis.socket.udp():setpeername("localhost", 1) end)
+
+		assert(golapis.req.get_body_data() == nil)
+		golapis.req.read_body()
+		golapis.say(golapis.req.get_body_data())
+	`)
+	if err != nil {
+		t.Fatalf("Lua error: %v", err)
+	}
+	if body := w.Body.String(); body != "hello\n" {
+		t.Errorf("Unexpected body: %q, want %q", body, "hello\n")
+	}
+}

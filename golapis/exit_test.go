@@ -398,3 +398,23 @@ func TestExitWithZeroStatus(t *testing.T) {
 		t.Errorf("Response code = %d, want 200", w.Code)
 	}
 }
+
+// exit under a C-call boundary can't yield, so it must raise without marking
+// the thread exited or setting the status.
+func TestExitAcrossCCallBoundaryRaises(t *testing.T) {
+	w, _, err := runLuaWithHTTP(t, `
+		local ok, err = pcall(string.gsub, "a", "a", function() golapis.exit(404) end)
+		assert(not ok, "expected an error")
+		assert(tostring(err):find("attempt to yield across C-call boundary", 1, true), tostring(err))
+		golapis.say("still running")
+	`)
+	if err != nil {
+		t.Fatalf("Lua error: %v", err)
+	}
+	if got := w.Body.String(); got != "still running\n" {
+		t.Errorf("Body = %q, want %q", got, "still running\n")
+	}
+	if w.Code != 200 {
+		t.Errorf("Response code = %d, want 200", w.Code)
+	}
+}

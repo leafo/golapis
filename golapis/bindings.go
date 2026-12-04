@@ -5,15 +5,15 @@ package golapis
 
 // Forward declaration for Go functions
 extern int golapis_sleep(lua_State *L, int yieldable);
-extern int golapis_http_request(lua_State *L);
-extern int golapis_http_request_internal(lua_State *L);
+extern int golapis_http_request(lua_State *L, int yieldable);
+extern int golapis_http_request_internal(lua_State *L, int yieldable);
 extern int golapis_print(lua_State *L);
 extern int golapis_say(lua_State *L);
 extern int golapis_log(lua_State *L);
 extern int golapis_req_get_uri_args(lua_State *L);
 extern int golapis_req_get_headers(lua_State *L);
 extern int golapis_req_headers_index(lua_State *L);
-extern int golapis_req_read_body(lua_State *L);
+extern int golapis_req_read_body(lua_State *L, int yieldable);
 extern int golapis_req_get_body_data(lua_State *L);
 extern int golapis_req_get_post_args(lua_State *L);
 extern int golapis_timer_at(lua_State *L);
@@ -57,7 +57,7 @@ extern int golapis_thread_kill(lua_State *L);
 extern int golapis_semaphore_new(lua_State *L);
 extern int golapis_semaphore_wait(lua_State *L, int yieldable);
 extern int golapis_re_exec(lua_State *L);
-extern int golapis_tcp_sslhandshake(lua_State *L);
+extern int golapis_tcp_sslhandshake(lua_State *L, int yieldable);
 extern int golapis_re_exec_all(lua_State *L);
 extern int golapis_semaphore_post(lua_State *L);
 extern int golapis_semaphore_count(lua_State *L);
@@ -65,9 +65,9 @@ extern int golapis_semaphore_gc(lua_State *L);
 
 // UDP socket functions
 extern int golapis_socket_udp_new(lua_State *L);
-extern int golapis_udp_setpeername(lua_State *L);
+extern int golapis_udp_setpeername(lua_State *L, int yieldable);
 extern int golapis_udp_send(lua_State *L);
-extern int golapis_udp_receive(lua_State *L);
+extern int golapis_udp_receive(lua_State *L, int yieldable);
 extern int golapis_udp_settimeout(lua_State *L);
 extern int golapis_udp_close(lua_State *L);
 extern int golapis_udp_bind(lua_State *L);
@@ -75,10 +75,10 @@ extern int golapis_udp_gc(lua_State *L);
 
 // TCP socket functions
 extern int golapis_socket_tcp_new(lua_State *L);
-extern int golapis_tcp_connect(lua_State *L);
-extern int golapis_tcp_send(lua_State *L);
-extern int golapis_tcp_receive(lua_State *L);
-extern int golapis_tcp_receiveany(lua_State *L);
+extern int golapis_tcp_connect(lua_State *L, int yieldable);
+extern int golapis_tcp_send(lua_State *L, int yieldable);
+extern int golapis_tcp_receive(lua_State *L, int yieldable);
+extern int golapis_tcp_receiveany(lua_State *L, int yieldable);
 extern int golapis_tcp_settimeout(lua_State *L);
 extern int golapis_tcp_settimeouts(lua_State *L);
 extern int golapis_tcp_close(lua_State *L);
@@ -89,7 +89,7 @@ extern int golapis_tcp_receiveuntil(lua_State *L);
 extern int golapis_tcp_until_reader_gc(lua_State *L);
 
 // Location capture (internal subrequest)
-extern int golapis_location_capture(lua_State *L);
+extern int golapis_location_capture(lua_State *L, int yieldable);
 
 // Shared dict functions
 extern int golapis_shdict_get(lua_State *L);
@@ -128,22 +128,25 @@ static void create_arg_table(lua_State *L, const char **argv, int argc, int argf
     lua_setglobal(L, "arg");
 }
 
-// golapis_sleep returns lua_yield's own result (-1) when it parks, so the
-// error marker is -2 here
-static int c_sleep_wrapper(lua_State *L) {
-    int result = golapis_sleep(L, lua_isyieldable(L));
+// Bindings that park return lua_yield's own result (-1), so their marker for
+// a pushed error message to raise is -2
+static int raise_on_error_marker(lua_State *L, int result) {
     if (result == -2) {
         return luaL_error(L, "%s", lua_tostring(L, -1));
     }
     return result;
 }
 
+static int c_sleep_wrapper(lua_State *L) {
+    return raise_on_error_marker(L, golapis_sleep(L, lua_isyieldable(L)));
+}
+
 static int c_http_request_wrapper(lua_State *L) {
-    return golapis_http_request(L);
+    return raise_on_error_marker(L, golapis_http_request(L, lua_isyieldable(L)));
 }
 
 static int c_http_request_internal_wrapper(lua_State *L) {
-    return golapis_http_request_internal(L);
+    return raise_on_error_marker(L, golapis_http_request_internal(L, lua_isyieldable(L)));
 }
 
 static int c_print_wrapper(lua_State *L) {
@@ -175,7 +178,7 @@ static int c_req_headers_index_wrapper(lua_State *L) {
 }
 
 static int c_req_read_body_wrapper(lua_State *L) {
-    return golapis_req_read_body(L);
+    return raise_on_error_marker(L, golapis_req_read_body(L, lua_isyieldable(L)));
 }
 
 static int c_req_get_body_data_wrapper(lua_State *L) {
@@ -312,6 +315,11 @@ static int c_decode_base64mime_wrapper(lua_State *L) {
 }
 
 static int c_exit_wrapper(lua_State *L) {
+    // golapis_exit records the exit on the thread, which must not happen if
+    // the yield below is going to fail
+    if (!lua_isyieldable(L)) {
+        return luaL_error(L, "attempt to yield across C-call boundary");
+    }
     int result = golapis_exit(L);
     if (result < 0) {
         // Error - message is on stack
@@ -542,7 +550,7 @@ static int c_socket_udp_new_wrapper(lua_State *L) {
 }
 
 static int c_udp_setpeername_wrapper(lua_State *L) {
-    return golapis_udp_setpeername(L);
+    return raise_on_error_marker(L, golapis_udp_setpeername(L, lua_isyieldable(L)));
 }
 
 static int c_udp_send_wrapper(lua_State *L) {
@@ -550,7 +558,7 @@ static int c_udp_send_wrapper(lua_State *L) {
 }
 
 static int c_udp_receive_wrapper(lua_State *L) {
-    return golapis_udp_receive(L);
+    return raise_on_error_marker(L, golapis_udp_receive(L, lua_isyieldable(L)));
 }
 
 static int c_udp_settimeout_wrapper(lua_State *L) {
@@ -575,19 +583,19 @@ static int c_socket_tcp_new_wrapper(lua_State *L) {
 }
 
 static int c_tcp_connect_wrapper(lua_State *L) {
-    return golapis_tcp_connect(L);
+    return raise_on_error_marker(L, golapis_tcp_connect(L, lua_isyieldable(L)));
 }
 
 static int c_tcp_send_wrapper(lua_State *L) {
-    return golapis_tcp_send(L);
+    return raise_on_error_marker(L, golapis_tcp_send(L, lua_isyieldable(L)));
 }
 
 static int c_tcp_receive_wrapper(lua_State *L) {
-    return golapis_tcp_receive(L);
+    return raise_on_error_marker(L, golapis_tcp_receive(L, lua_isyieldable(L)));
 }
 
 static int c_tcp_receiveany_wrapper(lua_State *L) {
-    return golapis_tcp_receiveany(L);
+    return raise_on_error_marker(L, golapis_tcp_receiveany(L, lua_isyieldable(L)));
 }
 
 static int c_tcp_settimeout_wrapper(lua_State *L) {
@@ -614,14 +622,8 @@ static int c_tcp_setkeepalive_wrapper(lua_State *L) {
     return golapis_tcp_setkeepalive(L);
 }
 
-// golapis_tcp_sslhandshake returns lua_yield's own result (-1) when it
-// parks, so the error marker is -2 here
 static int c_tcp_sslhandshake_wrapper(lua_State *L) {
-    int result = golapis_tcp_sslhandshake(L);
-    if (result == -2) {
-        return luaL_error(L, "%s", lua_tostring(L, -1));
-    }
-    return result;
+    return raise_on_error_marker(L, golapis_tcp_sslhandshake(L, lua_isyieldable(L)));
 }
 
 static int c_tcp_getreusedtimes_wrapper(lua_State *L) {
@@ -657,7 +659,7 @@ static int c_get_phase_wrapper(lua_State *L) {
 }
 
 static int c_location_capture_wrapper(lua_State *L) {
-    return golapis_location_capture(L);
+    return raise_on_error_marker(L, golapis_location_capture(L, lua_isyieldable(L)));
 }
 
 // Shared dict wrappers: a negative return from the Go function means a Lua
@@ -1176,7 +1178,7 @@ var bufferPool = sync.Pool{
 }
 
 //export golapis_http_request
-func golapis_http_request(L *C.lua_State) C.int {
+func golapis_http_request(L *C.lua_State, yieldable C.int) C.int {
 	if C.lua_gettop(L) != 1 {
 		C.lua_pushnil(L)
 		pushGoString(L, "http.request expects exactly one argument (url)")
@@ -1197,6 +1199,9 @@ func golapis_http_request(L *C.lua_State) C.int {
 		C.lua_pushnil(L)
 		pushGoString(L, "http.request: could not find thread context")
 		return 2
+	}
+	if !checkYieldable(L, yieldable) {
+		return -2
 	}
 	issuingCo := thread.curCo // captured now; goroutines below must not read thread state
 
@@ -1325,7 +1330,7 @@ func getTableHeaders(L *C.lua_State, idx C.int, field string) http.Header {
 }
 
 //export golapis_http_request_internal
-func golapis_http_request_internal(L *C.lua_State) C.int {
+func golapis_http_request_internal(L *C.lua_State, yieldable C.int) C.int {
 	if C.lua_istable_wrapper(L, 1) == 0 {
 		C.lua_pushnil(L)
 		pushGoString(L, "http._request expects table argument")
@@ -1351,6 +1356,9 @@ func golapis_http_request_internal(L *C.lua_State) C.int {
 		C.lua_pushnil(L)
 		pushGoString(L, "http._request: could not find thread context")
 		return 2
+	}
+	if !checkYieldable(L, yieldable) {
+		return -2
 	}
 	issuingCo := thread.curCo // captured now; goroutines below must not read thread state
 
@@ -1441,7 +1449,7 @@ func golapis_http_request_internal(L *C.lua_State) C.int {
 }
 
 //export golapis_location_capture
-func golapis_location_capture(L *C.lua_State) C.int {
+func golapis_location_capture(L *C.lua_State, yieldable C.int) C.int {
 	if C.lua_gettop(L) < 1 || C.lua_type(L, 1) != C.LUA_TSTRING {
 		C.lua_pushnil(L)
 		pushGoString(L, "location.capture expects a URI string")
@@ -1469,6 +1477,9 @@ func golapis_location_capture(L *C.lua_State) C.int {
 		C.lua_pushnil(L)
 		pushGoString(L, fmt.Sprintf("location.capture: invalid URI: %s", err))
 		return 2
+	}
+	if !checkYieldable(L, yieldable) {
+		return -2
 	}
 
 	httpReq := &http.Request{
@@ -2887,7 +2898,7 @@ func golapis_req_headers_index(L *C.lua_State) C.int {
 }
 
 //export golapis_req_read_body
-func golapis_req_read_body(L *C.lua_State) C.int {
+func golapis_req_read_body(L *C.lua_State, yieldable C.int) C.int {
 	// Read and cache the request body (required before calling get_post_args)
 	thread := getLuaThreadFromRegistry(L)
 	if thread == nil || thread.request == nil {
@@ -2918,20 +2929,25 @@ func golapis_req_read_body(L *C.lua_State) C.int {
 		return 2
 	}
 
-	req.bodyRead = true
-
 	if req.Request.Body == nil {
+		req.bodyRead = true
 		return 0
 	}
 
 	// Check Content-Length header first for early rejection
 	if req.maxBodySize > 0 && req.Request.ContentLength > req.maxBodySize {
+		req.bodyRead = true
 		req.Request.Body.Close()
 		req.bodyErr = ErrBodyTooLarge
 		C.lua_pushnil(L)
 		pushGoString(L, req.bodyErr.Error())
 		return 2
 	}
+
+	if !checkYieldable(L, yieldable) {
+		return -2
+	}
+	req.bodyRead = true
 
 	// Read the body off the event loop so a slow client can't stall the VM,
 	// then resume this coroutine with the result. The request fields are only

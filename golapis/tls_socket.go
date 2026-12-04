@@ -78,7 +78,7 @@ func (gls *GolapisLuaState) SetSSLTrustedCertificate(path string) error {
 }
 
 //export golapis_tcp_sslhandshake
-func golapis_tcp_sslhandshake(L *C.lua_State) C.int {
+func golapis_tcp_sslhandshake(L *C.lua_State, yieldable C.int) C.int {
 	sock, sockID := getTCPSocketFromUserdata(L, 1)
 	if sock == nil {
 		C.lua_pushnil(L)
@@ -189,6 +189,9 @@ func golapis_tcp_sslhandshake(L *C.lua_State) C.int {
 
 	if debugEnabled {
 		debugLog("tcp.sslhandshake: id=%d server_name=%q verify=%v timeout=%v", sockID, cfg.ServerName, verify, timeout)
+	}
+	if !checkYieldable(L, yieldable) {
+		return -2
 	}
 	sock.connecting = true
 	issuingCo.pendingIO = sock

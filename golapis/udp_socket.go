@@ -320,7 +320,7 @@ func golapis_udp_bind(L *C.lua_State) C.int {
 }
 
 //export golapis_udp_setpeername
-func golapis_udp_setpeername(L *C.lua_State) C.int {
+func golapis_udp_setpeername(L *C.lua_State, yieldable C.int) C.int {
 	sock, _ := getUDPSocketFromUserdata(L, 1)
 	if sock == nil {
 		C.lua_pushnil(L)
@@ -337,7 +337,12 @@ func golapis_udp_setpeername(L *C.lua_State) C.int {
 		return 2
 	}
 
+	// Checked first: a domain name needs to park for the dial, and a failed
+	// yield must not cost the caller the peer it had
 	if sock.connected && sock.conn != nil {
+		if !checkYieldable(L, yieldable) {
+			return -2
+		}
 		sock.conn.Close()
 		sock.conn = nil
 		sock.connected = false
@@ -433,6 +438,9 @@ func golapis_udp_setpeername(L *C.lua_State) C.int {
 	localAddrStr := sock.localAddr
 	gen := sock.gen
 
+	if !checkYieldable(L, yieldable) {
+		return -2
+	}
 	go func() {
 		var localAddr net.Addr
 		if localAddrStr != "" {
@@ -524,7 +532,7 @@ func golapis_udp_send(L *C.lua_State) C.int {
 }
 
 //export golapis_udp_receive
-func golapis_udp_receive(L *C.lua_State) C.int {
+func golapis_udp_receive(L *C.lua_State, yieldable C.int) C.int {
 	sock, _ := getUDPSocketFromUserdata(L, 1)
 	if sock == nil {
 		C.lua_pushnil(L)
@@ -569,6 +577,9 @@ func golapis_udp_receive(L *C.lua_State) C.int {
 	// Capture values for goroutine
 	timeout := sock.timeout
 	conn := sock.conn
+	if !checkYieldable(L, yieldable) {
+		return -2
+	}
 	issuingCo.pendingIO = sock
 
 	go func() {

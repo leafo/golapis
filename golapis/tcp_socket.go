@@ -298,7 +298,7 @@ func golapis_tcp_settimeouts(L *C.lua_State) C.int {
 }
 
 //export golapis_tcp_connect
-func golapis_tcp_connect(L *C.lua_State) C.int {
+func golapis_tcp_connect(L *C.lua_State, yieldable C.int) C.int {
 	sock, sockID := getTCPSocketFromUserdata(L, 1)
 	if sock == nil {
 		C.lua_pushnil(L)
@@ -325,8 +325,13 @@ func golapis_tcp_connect(L *C.lua_State) C.int {
 		return 2
 	}
 
-	// If already connected, close existing connection
+	// If already connected, close existing connection. Checked first: the
+	// reconnect may need to park, and a failed yield must not cost the caller
+	// the connection it had.
 	if sock.connected && sock.conn != nil {
+		if !checkYieldable(L, yieldable) {
+			return -2
+		}
 		sock.conn.Close()
 		sock.conn = nil
 		sock.connected = false
@@ -405,6 +410,9 @@ func golapis_tcp_connect(L *C.lua_State) C.int {
 
 		if debugEnabled {
 			debugLog("tcp.connect: id=%d unix=%s timeout=%v", sockID, path, timeout)
+		}
+		if !checkYieldable(L, yieldable) {
+			return -2
 		}
 		sock.connecting = true
 		issuingCo.pendingIO = sock
@@ -510,6 +518,9 @@ func golapis_tcp_connect(L *C.lua_State) C.int {
 	if debugEnabled {
 		debugLog("tcp.connect: id=%d addr=%s timeout=%v", sockID, addr, timeout)
 	}
+	if !checkYieldable(L, yieldable) {
+		return -2
+	}
 	sock.connecting = true
 	issuingCo.pendingIO = sock
 	go func() {
@@ -565,7 +576,7 @@ func golapis_tcp_connect(L *C.lua_State) C.int {
 }
 
 //export golapis_tcp_send
-func golapis_tcp_send(L *C.lua_State) C.int {
+func golapis_tcp_send(L *C.lua_State, yieldable C.int) C.int {
 	sock, sockID := getTCPSocketFromUserdata(L, 1)
 	if sock == nil {
 		C.lua_pushnil(L)
@@ -628,6 +639,9 @@ func golapis_tcp_send(L *C.lua_State) C.int {
 	if debugEnabled {
 		debugLog("tcp.send: id=%d bytes=%d timeout=%v", sockID, len(data), timeout)
 	}
+	if !checkYieldable(L, yieldable) {
+		return -2
+	}
 	sock.writing = true
 	issuingCo.pendingIO = sock
 	go func() {
@@ -679,7 +693,7 @@ func golapis_tcp_send(L *C.lua_State) C.int {
 }
 
 //export golapis_tcp_receive
-func golapis_tcp_receive(L *C.lua_State) C.int {
+func golapis_tcp_receive(L *C.lua_State, yieldable C.int) C.int {
 	sock, sockID := getTCPSocketFromUserdata(L, 1)
 	if sock == nil {
 		C.lua_pushnil(L)
@@ -775,6 +789,10 @@ func golapis_tcp_receive(L *C.lua_State) C.int {
 			C.lua_pushlstring(L, (*C.char)(unsafe.Pointer(&data[0])), C.size_t(len(data)))
 			return 1
 		}
+	}
+
+	if !checkYieldable(L, yieldable) {
+		return -2
 	}
 
 	// Need to read from network
@@ -1030,7 +1048,7 @@ func golapis_tcp_receive(L *C.lua_State) C.int {
 }
 
 //export golapis_tcp_receiveany
-func golapis_tcp_receiveany(L *C.lua_State) C.int {
+func golapis_tcp_receiveany(L *C.lua_State, yieldable C.int) C.int {
 	sock, sockID := getTCPSocketFromUserdata(L, 1)
 	if sock == nil {
 		C.lua_pushnil(L)
@@ -1112,6 +1130,9 @@ func golapis_tcp_receiveany(L *C.lua_State) C.int {
 		debugLog("tcp.receiveany: id=%d max=%d timeout=%v", sockID, max, timeout)
 	}
 
+	if !checkYieldable(L, yieldable) {
+		return -2
+	}
 	sock.reading = true
 	issuingCo.pendingIO = sock
 	go func() {

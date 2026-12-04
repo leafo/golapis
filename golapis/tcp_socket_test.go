@@ -2055,3 +2055,48 @@ func TestTCPSocketConnectionRefusedError(t *testing.T) {
 		t.Errorf("expected OpenResty-style 'connection refused', got: %q", output)
 	}
 }
+
+// A call refused for being under a C-call boundary must leave the socket as
+// it found it: buffered bytes, the open connection, and the receiveuntil
+// matcher all survive for the next call that can park.
+func TestTCPSocketYieldRefusalPreservesState(t *testing.T) {
+	serverAddr, cleanup := startTCPEchoServer(t)
+	defer cleanup()
+
+	code := `
+		local function across_boundary(fn)
+			local ok, err = pcall(string.gsub, "a", "a", fn)
+			assert(not ok, "expected an error")
+			assert(tostring(err):find("attempt to yield across C-call boundary", 1, true), tostring(err))
+		end
+
+		local sock = golapis.socket.tcp()
+		sock:settimeout(1000)
+		assert(sock:connect("` + serverAddr.IP.String() + `", ` + itoa(serverAddr.Port) + `))
+
+		-- A line read leaves the rest of what it pulled off the wire in the
+		-- socket buffer, which is the state the refused calls must not drop
+		assert(sock:send("ab\ncdef"))
+		golapis.say(assert(sock:receive("*l")))
+		across_boundary(function() sock:receive(10) end)
+		golapis.say(assert(sock:receive(4)))
+
+		across_boundary(function() sock:connect("` + serverAddr.IP.String() + `", ` + itoa(serverAddr.Port) + `) end)
+		across_boundary(function() sock:send("lost") end)
+
+		assert(sock:send("gh\nli"))
+		golapis.say(assert(sock:receive("*l")))
+		local reader = sock:receiveuntil("\n")
+		across_boundary(function() reader() end)
+		assert(sock:send("ne\n"))
+		golapis.say(assert(reader()))
+	`
+
+	output, err := runTCPTest(t, code)
+	if err != nil {
+		t.Fatalf("Lua error: %v", err)
+	}
+	if want := "ab\ncdef\ngh\nline\n"; output != want {
+		t.Errorf("output = %q, want %q", output, want)
+	}
+}

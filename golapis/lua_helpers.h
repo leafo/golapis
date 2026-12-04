@@ -304,10 +304,10 @@ static lua_State* lua_tothread_wrapper(lua_State *L, int idx) {
 // needs a real C function pointer and lua_upvalueindex is a macro, so both
 // live here. A negative return from the Go function means a Lua error message
 // was pushed and must be raised.
-extern int golapis_tcp_receiveuntil_iterator(lua_State *L);
+extern int golapis_tcp_receiveuntil_iterator(lua_State *L, int yieldable);
 
 static int golapis_tcp_receiveuntil_iterator_cfunc(lua_State *L) {
-    int result = golapis_tcp_receiveuntil_iterator(L);
+    int result = golapis_tcp_receiveuntil_iterator(L, lua_isyieldable(L));
     // -2 signals a pushed Lua error message to raise. The usual
     // negative-means-error convention can't be used here because the
     // iterator yields, and lua_yield's return value (which the C function
