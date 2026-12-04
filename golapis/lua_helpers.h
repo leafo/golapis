@@ -49,6 +49,9 @@ static void lua_rawgeti_wrapper(lua_State *L, int idx, int n) {
 // for an error and can't unwind through a Go frame.
 #define GOLAPIS_PARK (-1)
 #define GOLAPIS_RAISE (-2)
+// An error value caught from Lua code is on top of the stack; it is thrown
+// again as is, where GOLAPIS_RAISE would stringify it and prefix a position
+#define GOLAPIS_RETHROW (-3)
 
 static int finish_parking_call(lua_State *L, int result) {
     if (result == GOLAPIS_PARK) {
@@ -57,7 +60,34 @@ static int finish_parking_call(lua_State *L, int result) {
     if (result == GOLAPIS_RAISE) {
         return luaL_error(L, "%s", lua_tostring(L, -1));
     }
+    if (result == GOLAPIS_RETHROW) {
+        return lua_error(L);
+    }
     return result;
+}
+
+static int golapis_gettable_body(lua_State *L) {
+    lua_gettable(L, 1);
+    return 1;
+}
+
+// lua_getfield for Go callers, where an error raised by an __index
+// metamethod could not be unwound. Pushes t[k] and returns 1, or pushes the
+// error value and returns 0.
+static int golapis_getfield(lua_State *L, int idx, const char *k) {
+    if (lua_getmetatable(L, idx)) {
+        lua_pop(L, 1);
+    } else if (lua_istable(L, idx)) {
+        lua_getfield(L, idx, k);
+        return 1;
+    }
+    if (idx < 0 && idx > LUA_REGISTRYINDEX) {
+        idx = lua_gettop(L) + idx + 1;
+    }
+    lua_pushcfunction(L, golapis_gettable_body);
+    lua_pushvalue(L, idx);
+    lua_pushstring(L, k);
+    return lua_pcall(L, 2, 1, 0) == 0;
 }
 
 static void lua_insert_wrapper(lua_State *L, int idx) {
@@ -89,9 +119,18 @@ static int lua_next_wrapper(lua_State *L, int idx) {
     return lua_next(L, idx);
 }
 
-// Call a metamethod by name. Returns 1 if the metamethod was found and called.
-static int luaL_callmeta_wrapper(lua_State *L, int obj, const char *e) {
-    return luaL_callmeta(L, obj, e);
+// luaL_callmeta for Go callers, where an error raised by the metamethod could
+// not be unwound. Returns 0 if obj has no such metamethod, 1 with its result
+// pushed, or -1 with the error value pushed.
+static int golapis_callmeta(lua_State *L, int obj, const char *e) {
+    if (obj < 0 && obj > LUA_REGISTRYINDEX) {
+        obj = lua_gettop(L) + obj + 1;
+    }
+    if (!luaL_getmetafield(L, obj, e)) {
+        return 0;
+    }
+    lua_pushvalue(L, obj);
+    return lua_pcall(L, 1, 1, 0) == 0 ? 1 : -1;
 }
 
 // For getting string with length (handles embedded NULs)

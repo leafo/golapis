@@ -203,7 +203,9 @@ func golapis_tcp_receiveuntil(L *C.lua_State) C.int {
 			pushGoString(L, "expecting table as the 3rd argument")
 			return -1
 		}
-		C.lua_getfield(L, 3, cStrInclusive)
+		if C.golapis_getfield(L, 3, cStrInclusive) == 0 {
+			return C.GOLAPIS_RETHROW
+		}
 		switch C.lua_type(L, -1) {
 		case C.LUA_TNIL:
 			// not set

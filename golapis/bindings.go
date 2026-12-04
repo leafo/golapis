@@ -150,6 +150,9 @@ static int c_say_wrapper(lua_State *L) {
 
 static int c_log_wrapper(lua_State *L) {
     int result = golapis_log(L);
+    if (result == GOLAPIS_RETHROW) {
+        return lua_error(L);
+    }
     if (result < 0) {
         return luaL_error(L, "%s", lua_tostring(L, -1));
     }
@@ -165,6 +168,12 @@ static int c_req_get_headers_wrapper(lua_State *L) {
 }
 
 static int c_req_headers_index_wrapper(lua_State *L) {
+    // Reachable directly through getmetatable(headers).__index, and the Go
+    // side does a raw get on argument 1
+    if (!lua_istable(L, 1)) {
+        lua_pushnil(L);
+        return 1;
+    }
     return golapis_req_headers_index(L);
 }
 
@@ -613,6 +622,9 @@ static int c_tcp_gc_wrapper(lua_State *L) {
 
 static int c_tcp_receiveuntil_wrapper(lua_State *L) {
     int result = golapis_tcp_receiveuntil(L);
+    if (result == GOLAPIS_RETHROW) {
+        return lua_error(L);
+    }
     if (result < 0) {
         return luaL_error(L, "%s", lua_tostring(L, -1));
     }
@@ -675,6 +687,10 @@ GOLAPIS_SHDICT_WRAPPER(llen)
 // Main table __index metamethod
 // Stack: [golapis_table, key]
 static int c_main_index_wrapper(lua_State *L) {
+    // Reachable directly through getmetatable(golapis).__index, and the raw
+    // access below doesn't check what it is handed
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_settop(L, 2);
     if (lua_type(L, 2) == LUA_TSTRING) {
         const char *key = lua_tostring(L, 2);
         if (strcmp(key, "status") == 0) {
@@ -692,6 +708,8 @@ static int c_main_index_wrapper(lua_State *L) {
 // Main table __newindex metamethod
 // Stack: [golapis_table, key, value]
 static int c_main_newindex_wrapper(lua_State *L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_settop(L, 3);
     if (lua_type(L, 2) == LUA_TSTRING) {
         const char *key = lua_tostring(L, 2);
         if (strcmp(key, "status") == 0) {
@@ -1217,85 +1235,97 @@ func golapis_http_request(L *C.lua_State, yieldable C.int) C.int {
 	return C.GOLAPIS_PARK
 }
 
-// Helper functions for extracting fields from Lua tables
+// optTable reads fields of a Lua options table. A field read can run an
+// __index metamethod that raises: the first such failure leaves the error
+// value on top of the stack and every later read becomes a no-op, so a caller
+// reads everything it needs, then checks failed once and returns
+// GOLAPIS_RETHROW before pushing anything else.
+type optTable struct {
+	L      *C.lua_State
+	idx    C.int
+	failed bool
+}
 
-// getTableString extracts a string field from a Lua table at idx
-// Uses lua_tolstring to properly handle binary data with embedded NULs
-func getTableString(L *C.lua_State, idx C.int, field string) string {
+// push leaves the field's value on the stack and reports true; the caller
+// pops it. It reports false with nothing to pop once a read has failed.
+func (o *optTable) push(field string) bool {
+	if o.failed {
+		return false
+	}
 	cfield := C.CString(field)
 	defer C.free(unsafe.Pointer(cfield))
-	C.lua_getfield(L, idx, cfield)
-	defer C.lua_pop_wrapper(L, 1)
-	if C.lua_isstring(L, -1) != 0 {
+	if C.golapis_getfield(o.L, o.idx, cfield) == 0 {
+		o.failed = true
+		return false
+	}
+	return true
+}
+
+// str uses lua_tolstring so binary data with embedded NULs survives
+func (o *optTable) str(field string) string {
+	if !o.push(field) {
+		return ""
+	}
+	defer C.lua_pop_wrapper(o.L, 1)
+	if C.lua_isstring(o.L, -1) != 0 {
 		var len C.size_t
-		cstr := C.lua_tolstring_wrapper(L, -1, &len)
+		cstr := C.lua_tolstring_wrapper(o.L, -1, &len)
 		return C.GoStringN(cstr, C.int(len))
 	}
 	return ""
 }
 
-// getTableStringDefault extracts a string field with a default value
-func getTableStringDefault(L *C.lua_State, idx C.int, field, def string) string {
-	s := getTableString(L, idx, field)
-	if s == "" {
-		return def
-	}
-	return s
-}
-
-// getTableBoolDefault extracts a boolean field with a default value
-func getTableBoolDefault(L *C.lua_State, idx C.int, field string, def bool) bool {
-	cfield := C.CString(field)
-	defer C.free(unsafe.Pointer(cfield))
-	C.lua_getfield(L, idx, cfield)
-	defer C.lua_pop_wrapper(L, 1)
-	if C.lua_isnil_wrapper(L, -1) != 0 {
-		return def
-	}
-	return C.lua_toboolean(L, -1) != 0
-}
-
-// getTableIntDefault extracts an integer field with a default value
-func getTableIntDefault(L *C.lua_State, idx C.int, field string, def int) int {
-	cfield := C.CString(field)
-	defer C.free(unsafe.Pointer(cfield))
-	C.lua_getfield(L, idx, cfield)
-	defer C.lua_pop_wrapper(L, 1)
-	if C.lua_isnumber(L, -1) != 0 {
-		return int(C.lua_tonumber(L, -1))
+func (o *optTable) strDefault(field, def string) string {
+	if s := o.str(field); s != "" {
+		return s
 	}
 	return def
 }
 
-// getTableFloat64Default extracts a float64 field with a default value
-func getTableFloat64Default(L *C.lua_State, idx C.int, field string, def float64) float64 {
-	cfield := C.CString(field)
-	defer C.free(unsafe.Pointer(cfield))
-	C.lua_getfield(L, idx, cfield)
-	defer C.lua_pop_wrapper(L, 1)
-	if C.lua_isnumber(L, -1) != 0 {
-		return float64(C.lua_tonumber(L, -1))
+func (o *optTable) boolDefault(field string, def bool) bool {
+	if !o.push(field) {
+		return def
+	}
+	defer C.lua_pop_wrapper(o.L, 1)
+	if C.lua_isnil_wrapper(o.L, -1) != 0 {
+		return def
+	}
+	return C.lua_toboolean(o.L, -1) != 0
+}
+
+func (o *optTable) intDefault(field string, def int) int {
+	return int(o.float64Default(field, float64(def)))
+}
+
+func (o *optTable) float64Default(field string, def float64) float64 {
+	if !o.push(field) {
+		return def
+	}
+	defer C.lua_pop_wrapper(o.L, 1)
+	if C.lua_isnumber(o.L, -1) != 0 {
+		return float64(C.lua_tonumber(o.L, -1))
 	}
 	return def
 }
 
-// getTableHeaders extracts a headers table to http.Header
-func getTableHeaders(L *C.lua_State, idx C.int, field string) http.Header {
+func (o *optTable) headers(field string) http.Header {
 	headers := make(http.Header)
-	cfield := C.CString(field)
-	defer C.free(unsafe.Pointer(cfield))
-	C.lua_getfield(L, idx, cfield)
+	if !o.push(field) {
+		return headers
+	}
+	L := o.L
 	defer C.lua_pop_wrapper(L, 1)
 
 	if C.lua_istable_wrapper(L, -1) == 0 {
 		return headers
 	}
 
-	// Iterate over the headers table
 	C.lua_pushnil(L) // first key
 	for C.lua_next_wrapper(L, -2) != 0 {
-		// key at -2, value at -1
-		if C.lua_isstring(L, -2) != 0 && C.lua_isstring(L, -1) != 0 {
+		// key at -2, value at -1. Only real string keys: lua_tostring would
+		// convert a number key in place, and lua_next raises on the next
+		// step when handed a key the table doesn't hold.
+		if C.lua_type(L, -2) == C.LUA_TSTRING && C.lua_isstring(L, -1) != 0 {
 			key := C.GoString(C.lua_tostring_wrapper(L, -2))
 			value := C.GoString(C.lua_tostring_wrapper(L, -1))
 			headers.Add(key, value)
@@ -1314,19 +1344,23 @@ func golapis_http_request_internal(L *C.lua_State, yieldable C.int) C.int {
 		return 2
 	}
 
-	url := getTableString(L, 1, "url")
+	opts := optTable{L: L, idx: 1}
+	url := opts.str("url")
+	method := opts.strDefault("method", "GET")
+	bodyStr := opts.str("body")
+	headers := opts.headers("headers")
+	followRedirects := opts.boolDefault("redirect", true)
+	maxRedirects := opts.intDefault("maxredirects", 5)
+	timeoutSecs := opts.float64Default("timeout", 30.0)
+	if opts.failed {
+		return C.GOLAPIS_RETHROW
+	}
+
 	if url == "" {
 		C.lua_pushnil(L)
 		pushGoString(L, "missing url")
 		return 2
 	}
-
-	method := getTableStringDefault(L, 1, "method", "GET")
-	bodyStr := getTableString(L, 1, "body")
-	headers := getTableHeaders(L, 1, "headers")
-	followRedirects := getTableBoolDefault(L, 1, "redirect", true)
-	maxRedirects := getTableIntDefault(L, 1, "maxredirects", 5)
-	timeoutSecs := getTableFloat64Default(L, 1, "timeout", 30.0)
 
 	thread := getLuaThreadFromRegistry(L)
 	if thread == nil {
@@ -2226,6 +2260,10 @@ var logLevelNames = [...]string{
 	"DEBUG",
 }
 
+// errMetamethodRaised reports that a metamethod raised and its error value was
+// left on top of the stack for the caller to rethrow
+var errMetamethodRaised = errors.New("metamethod raised")
+
 func coerceLogValueToString(L *C.lua_State, idx C.int, argNum int) (string, error) {
 	luaType := C.lua_type(L, idx)
 
@@ -2256,8 +2294,11 @@ func coerceLogValueToString(L *C.lua_State, idx C.int, argNum int) (string, erro
 		absIdx := luaAbsIndex(L, idx)
 		cmeta := C.CString("__tostring")
 		defer C.free(unsafe.Pointer(cmeta))
-		if C.luaL_callmeta_wrapper(L, absIdx, cmeta) == 0 {
+		switch C.golapis_callmeta(L, absIdx, cmeta) {
+		case 0:
 			return "", errors.New(badLogArgError(argNum, "table"))
+		case -1:
+			return "", errMetamethodRaised
 		}
 		defer C.lua_pop_wrapper(L, 1)
 		if C.lua_isstring(L, -1) == 0 {
@@ -2293,6 +2334,9 @@ func golapis_log(L *C.lua_State) C.int {
 	nargs := int(C.lua_gettop(L))
 	for i := 2; i <= nargs; i++ {
 		part, err := coerceLogValueToString(L, C.int(i), i)
+		if err == errMetamethodRaised {
+			return C.GOLAPIS_RETHROW
+		}
 		if err != nil {
 			pushGoString(L, err.Error())
 			return -1

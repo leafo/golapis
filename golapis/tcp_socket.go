@@ -373,8 +373,12 @@ func golapis_tcp_connect(L *C.lua_State, yieldable C.int) C.int {
 	var customPool string
 	customPoolSize := 0
 	if optsIdx != 0 {
-		customPool = getTableString(L, optsIdx, "pool")
-		customPoolSize = getTableIntDefault(L, optsIdx, "pool_size", 0)
+		opts := optTable{L: L, idx: optsIdx}
+		customPool = opts.str("pool")
+		customPoolSize = opts.intDefault("pool_size", 0)
+		if opts.failed {
+			return C.GOLAPIS_RETHROW
+		}
 	}
 
 	// Unix domain socket: "unix:/path"
