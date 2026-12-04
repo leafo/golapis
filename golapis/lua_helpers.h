@@ -44,8 +44,20 @@ static void lua_rawgeti_wrapper(lua_State *L, int idx, int n) {
     lua_rawgeti(L, idx, n);
 }
 
-static int lua_yield_wrapper(lua_State *L, int nresults) {
-    return lua_yield(L, nresults);
+// Results a Go binding that can park hands back to its C wrapper. The yield
+// and the raise happen here, in a C frame, because LuaJIT unwinds the stack
+// for an error and can't unwind through a Go frame.
+#define GOLAPIS_PARK (-1)
+#define GOLAPIS_RAISE (-2)
+
+static int finish_parking_call(lua_State *L, int result) {
+    if (result == GOLAPIS_PARK) {
+        return lua_yield(L, 0);
+    }
+    if (result == GOLAPIS_RAISE) {
+        return luaL_error(L, "%s", lua_tostring(L, -1));
+    }
+    return result;
 }
 
 static void lua_insert_wrapper(lua_State *L, int idx) {
@@ -302,20 +314,11 @@ static lua_State* lua_tothread_wrapper(lua_State *L, int idx) {
 // The iterator returned by tcp:receiveuntil() is a C closure whose upvalues
 // hold the socket userdata and the reader-state userdata. lua_pushcclosure
 // needs a real C function pointer and lua_upvalueindex is a macro, so both
-// live here. A negative return from the Go function means a Lua error message
-// was pushed and must be raised.
+// live here.
 extern int golapis_tcp_receiveuntil_iterator(lua_State *L, int yieldable);
 
 static int golapis_tcp_receiveuntil_iterator_cfunc(lua_State *L) {
-    int result = golapis_tcp_receiveuntil_iterator(L, lua_isyieldable(L));
-    // -2 signals a pushed Lua error message to raise. The usual
-    // negative-means-error convention can't be used here because the
-    // iterator yields, and lua_yield's return value (which the C function
-    // must pass through to the VM) is -1.
-    if (result == -2) {
-        return luaL_error(L, "%s", lua_tostring(L, -1));
-    }
-    return result;
+    return finish_parking_call(L, golapis_tcp_receiveuntil_iterator(L, lua_isyieldable(L)));
 }
 
 // Pushes the iterator closure, capturing the top nups stack values as its

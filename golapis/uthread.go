@@ -97,16 +97,16 @@ func golapis_thread_wait(L *C.lua_State, yieldable C.int) C.int {
 	thread := getLuaThreadFromRegistry(L)
 	if thread == nil || thread.curCo == nil {
 		pushGoString(L, "thread.wait: no thread context")
-		return -1
+		return C.GOLAPIS_RAISE
 	}
 	if !checkYieldable(L, yieldable) {
-		return -1
+		return C.GOLAPIS_RAISE
 	}
 
 	nargs := C.lua_gettop(L)
 	if nargs == 0 {
 		pushGoString(L, "at least one coroutine should be specified")
-		return -1
+		return C.GOLAPIS_RAISE
 	}
 
 	parent := thread.curCo
@@ -119,7 +119,7 @@ func golapis_thread_wait(L *C.lua_State, yieldable C.int) C.int {
 			return 2
 		}
 		if coctx == nil {
-			return -1
+			return C.GOLAPIS_RAISE
 		}
 
 		switch coctx.status {
@@ -149,7 +149,7 @@ func golapis_thread_wait(L *C.lua_State, yieldable C.int) C.int {
 		debugLog("thread.wait: co=%p parked on %d threads", L, len(pending))
 	}
 	// Park until lightThreadDone resumes us with the first finisher's results
-	return -3
+	return C.GOLAPIS_PARK
 }
 
 //export golapis_thread_kill

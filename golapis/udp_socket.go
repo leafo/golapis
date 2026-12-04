@@ -341,7 +341,7 @@ func golapis_udp_setpeername(L *C.lua_State, yieldable C.int) C.int {
 	// yield must not cost the caller the peer it had
 	if sock.connected && sock.conn != nil {
 		if !checkYieldable(L, yieldable) {
-			return -2
+			return C.GOLAPIS_RAISE
 		}
 		sock.conn.Close()
 		sock.conn = nil
@@ -439,7 +439,7 @@ func golapis_udp_setpeername(L *C.lua_State, yieldable C.int) C.int {
 	gen := sock.gen
 
 	if !checkYieldable(L, yieldable) {
-		return -2
+		return C.GOLAPIS_RAISE
 	}
 	go func() {
 		var localAddr net.Addr
@@ -479,7 +479,7 @@ func golapis_udp_setpeername(L *C.lua_State, yieldable C.int) C.int {
 		}
 	}()
 
-	return C.lua_yield_wrapper(L, 0)
+	return C.GOLAPIS_PARK
 }
 
 //export golapis_udp_send
@@ -578,7 +578,7 @@ func golapis_udp_receive(L *C.lua_State, yieldable C.int) C.int {
 	timeout := sock.timeout
 	conn := sock.conn
 	if !checkYieldable(L, yieldable) {
-		return -2
+		return C.GOLAPIS_RAISE
 	}
 	issuingCo.pendingIO = sock
 
@@ -614,7 +614,7 @@ func golapis_udp_receive(L *C.lua_State, yieldable C.int) C.int {
 		}
 	}()
 
-	return C.lua_yield_wrapper(L, 0)
+	return C.GOLAPIS_PARK
 }
 
 //export golapis_udp_close

@@ -196,24 +196,24 @@ func golapis_semaphore_wait(L *C.lua_State, yieldable C.int) C.int {
 	sem, id := getSemaphoreFromUserdata(L)
 	if sem == nil {
 		pushGoString(L, "not a semaphore instance")
-		return -1
+		return C.GOLAPIS_RAISE
 	}
 
 	if C.lua_gettop(L) < 2 || C.lua_isnumber(L, 2) == 0 {
 		pushGoString(L, "timeout must be a number")
-		return -1
+		return C.GOLAPIS_RAISE
 	}
 	seconds := float64(C.lua_tonumber(L, 2))
 	maxSeconds := float64(time.Duration(1<<63-1)) / float64(time.Second)
 	if seconds < 0 || math.IsNaN(seconds) || seconds > maxSeconds {
 		pushGoString(L, "invalid timeout")
-		return -1
+		return C.GOLAPIS_RAISE
 	}
 
 	thread := getLuaThreadFromRegistry(L)
 	if thread == nil || thread.curCo == nil {
 		pushGoString(L, "could not find thread context")
-		return -1
+		return C.GOLAPIS_RAISE
 	}
 
 	// A unit is available and nobody is queued ahead of us
@@ -230,11 +230,11 @@ func golapis_semaphore_wait(L *C.lua_State, yieldable C.int) C.int {
 	}
 
 	if !checkYieldable(L, yieldable) {
-		return -1
+		return C.GOLAPIS_RAISE
 	}
 	if thread.state.timerSched == nil {
 		pushGoString(L, "timer scheduler is not running")
-		return -1
+		return C.GOLAPIS_RAISE
 	}
 
 	issuingCo := thread.curCo
@@ -258,7 +258,7 @@ func golapis_semaphore_wait(L *C.lua_State, yieldable C.int) C.int {
 	}, time.Duration(seconds*float64(time.Second)))
 	if w.timer == nil {
 		pushGoString(L, "timer scheduler is not running")
-		return -1
+		return C.GOLAPIS_RAISE
 	}
 	sem.waiters = append(sem.waiters, w)
 	issuingCo.pendingIO = w
@@ -266,7 +266,7 @@ func golapis_semaphore_wait(L *C.lua_State, yieldable C.int) C.int {
 	if debugEnabled {
 		debugLog("semaphore.wait: id=%d co=%p timeout=%v waiters=%d", id, L, seconds, len(sem.waiters))
 	}
-	return -3
+	return C.GOLAPIS_PARK
 }
 
 //export golapis_semaphore_post

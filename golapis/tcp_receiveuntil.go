@@ -258,19 +258,17 @@ var cStrInclusive = C.CString("inclusive") // allocated once, never freed
 
 //export golapis_tcp_receiveuntil_iterator
 func golapis_tcp_receiveuntil_iterator(L *C.lua_State, yieldable C.int) C.int {
-	// NOTE: error returns use -2 (not -1) because this function yields and
-	// lua_yield's pass-through return value is -1; see the C wrapper.
 	n := int(C.lua_gettop(L))
 	if n > 1 {
 		pushGoString(L, fmt.Sprintf("expecting 0 or 1 argument, but seen %d", n))
-		return -2
+		return C.GOLAPIS_RAISE
 	}
 
 	size := 0
 	if n == 1 {
 		if C.lua_isnumber(L, 1) == 0 {
 			pushGoString(L, "bad argument #1 (number expected)")
-			return -2
+			return C.GOLAPIS_RAISE
 		}
 		size = int(C.lua_tonumber(L, 1))
 		if size < 0 {
@@ -336,7 +334,7 @@ func golapis_tcp_receiveuntil_iterator(L *C.lua_State, yieldable C.int) C.int {
 	// Feeding buffered data advances the matcher and can't be undone, so a
 	// call that can't park is refused even when the buffer would satisfy it
 	if !checkYieldable(L, yieldable) {
-		return -2
+		return C.GOLAPIS_RAISE
 	}
 
 	// A different reader may be withholding partial-match bytes; restore
@@ -455,7 +453,7 @@ func golapis_tcp_receiveuntil_iterator(L *C.lua_State, yieldable C.int) C.int {
 		}
 	}()
 
-	return C.lua_yield_wrapper(L, 0)
+	return C.GOLAPIS_PARK
 }
 
 //export golapis_tcp_until_reader_gc

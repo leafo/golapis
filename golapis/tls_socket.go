@@ -92,7 +92,7 @@ func golapis_tcp_sslhandshake(L *C.lua_State, yieldable C.int) C.int {
 	nargs := C.lua_gettop(L)
 	if nargs > 5 {
 		pushGoString(L, fmt.Sprintf("ngx.socket sslhandshake: expecting 1 ~ 5 arguments (including the object), but seen %d", int(nargs)))
-		return -2 // raise
+		return C.GOLAPIS_RAISE
 	}
 
 	if sock.closed {
@@ -120,7 +120,7 @@ func golapis_tcp_sslhandshake(L *C.lua_State, yieldable C.int) C.int {
 	if nargs >= 3 && C.lua_type(L, 3) != C.LUA_TNIL {
 		if C.lua_type(L, 3) != C.LUA_TSTRING {
 			pushGoString(L, fmt.Sprintf("bad argument #2 to 'sslhandshake' (string expected, got %s)", luaTypeName(L, 3)))
-			return -2 // raise
+			return C.GOLAPIS_RAISE
 		}
 		serverName = string(luaStringBytes(L, 3))
 	}
@@ -191,7 +191,7 @@ func golapis_tcp_sslhandshake(L *C.lua_State, yieldable C.int) C.int {
 		debugLog("tcp.sslhandshake: id=%d server_name=%q verify=%v timeout=%v", sockID, cfg.ServerName, verify, timeout)
 	}
 	if !checkYieldable(L, yieldable) {
-		return -2
+		return C.GOLAPIS_RAISE
 	}
 	sock.connecting = true
 	issuingCo.pendingIO = sock
@@ -255,7 +255,7 @@ func golapis_tcp_sslhandshake(L *C.lua_State, yieldable C.int) C.int {
 		}
 	}()
 
-	return C.lua_yield_wrapper(L, 0)
+	return C.GOLAPIS_PARK
 }
 
 // tlsSessionToken is the opaque value sslhandshake returns as the session

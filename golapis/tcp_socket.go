@@ -330,7 +330,7 @@ func golapis_tcp_connect(L *C.lua_State, yieldable C.int) C.int {
 	// the connection it had.
 	if sock.connected && sock.conn != nil {
 		if !checkYieldable(L, yieldable) {
-			return -2
+			return C.GOLAPIS_RAISE
 		}
 		sock.conn.Close()
 		sock.conn = nil
@@ -412,7 +412,7 @@ func golapis_tcp_connect(L *C.lua_State, yieldable C.int) C.int {
 			debugLog("tcp.connect: id=%d unix=%s timeout=%v", sockID, path, timeout)
 		}
 		if !checkYieldable(L, yieldable) {
-			return -2
+			return C.GOLAPIS_RAISE
 		}
 		sock.connecting = true
 		issuingCo.pendingIO = sock
@@ -467,7 +467,7 @@ func golapis_tcp_connect(L *C.lua_State, yieldable C.int) C.int {
 			}
 		}()
 
-		return C.lua_yield_wrapper(L, 0)
+		return C.GOLAPIS_PARK
 	}
 
 	// TCP socket - requires port
@@ -519,7 +519,7 @@ func golapis_tcp_connect(L *C.lua_State, yieldable C.int) C.int {
 		debugLog("tcp.connect: id=%d addr=%s timeout=%v", sockID, addr, timeout)
 	}
 	if !checkYieldable(L, yieldable) {
-		return -2
+		return C.GOLAPIS_RAISE
 	}
 	sock.connecting = true
 	issuingCo.pendingIO = sock
@@ -572,7 +572,7 @@ func golapis_tcp_connect(L *C.lua_State, yieldable C.int) C.int {
 		}
 	}()
 
-	return C.lua_yield_wrapper(L, 0)
+	return C.GOLAPIS_PARK
 }
 
 //export golapis_tcp_send
@@ -640,7 +640,7 @@ func golapis_tcp_send(L *C.lua_State, yieldable C.int) C.int {
 		debugLog("tcp.send: id=%d bytes=%d timeout=%v", sockID, len(data), timeout)
 	}
 	if !checkYieldable(L, yieldable) {
-		return -2
+		return C.GOLAPIS_RAISE
 	}
 	sock.writing = true
 	issuingCo.pendingIO = sock
@@ -689,7 +689,7 @@ func golapis_tcp_send(L *C.lua_State, yieldable C.int) C.int {
 		}
 	}()
 
-	return C.lua_yield_wrapper(L, 0)
+	return C.GOLAPIS_PARK
 }
 
 //export golapis_tcp_receive
@@ -792,7 +792,7 @@ func golapis_tcp_receive(L *C.lua_State, yieldable C.int) C.int {
 	}
 
 	if !checkYieldable(L, yieldable) {
-		return -2
+		return C.GOLAPIS_RAISE
 	}
 
 	// Need to read from network
@@ -1044,7 +1044,7 @@ func golapis_tcp_receive(L *C.lua_State, yieldable C.int) C.int {
 		}()
 	}
 
-	return C.lua_yield_wrapper(L, 0)
+	return C.GOLAPIS_PARK
 }
 
 //export golapis_tcp_receiveany
@@ -1131,7 +1131,7 @@ func golapis_tcp_receiveany(L *C.lua_State, yieldable C.int) C.int {
 	}
 
 	if !checkYieldable(L, yieldable) {
-		return -2
+		return C.GOLAPIS_RAISE
 	}
 	sock.reading = true
 	issuingCo.pendingIO = sock
@@ -1190,7 +1190,7 @@ func golapis_tcp_receiveany(L *C.lua_State, yieldable C.int) C.int {
 		}
 	}()
 
-	return C.lua_yield_wrapper(L, 0)
+	return C.GOLAPIS_PARK
 }
 
 //export golapis_tcp_close

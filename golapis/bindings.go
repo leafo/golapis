@@ -128,25 +128,16 @@ static void create_arg_table(lua_State *L, const char **argv, int argc, int argf
     lua_setglobal(L, "arg");
 }
 
-// Bindings that park return lua_yield's own result (-1), so their marker for
-// a pushed error message to raise is -2
-static int raise_on_error_marker(lua_State *L, int result) {
-    if (result == -2) {
-        return luaL_error(L, "%s", lua_tostring(L, -1));
-    }
-    return result;
-}
-
 static int c_sleep_wrapper(lua_State *L) {
-    return raise_on_error_marker(L, golapis_sleep(L, lua_isyieldable(L)));
+    return finish_parking_call(L, golapis_sleep(L, lua_isyieldable(L)));
 }
 
 static int c_http_request_wrapper(lua_State *L) {
-    return raise_on_error_marker(L, golapis_http_request(L, lua_isyieldable(L)));
+    return finish_parking_call(L, golapis_http_request(L, lua_isyieldable(L)));
 }
 
 static int c_http_request_internal_wrapper(lua_State *L) {
-    return raise_on_error_marker(L, golapis_http_request_internal(L, lua_isyieldable(L)));
+    return finish_parking_call(L, golapis_http_request_internal(L, lua_isyieldable(L)));
 }
 
 static int c_print_wrapper(lua_State *L) {
@@ -178,7 +169,7 @@ static int c_req_headers_index_wrapper(lua_State *L) {
 }
 
 static int c_req_read_body_wrapper(lua_State *L) {
-    return raise_on_error_marker(L, golapis_req_read_body(L, lua_isyieldable(L)));
+    return finish_parking_call(L, golapis_req_read_body(L, lua_isyieldable(L)));
 }
 
 static int c_req_get_body_data_wrapper(lua_State *L) {
@@ -389,14 +380,7 @@ static int c_thread_spawn_wrapper(lua_State *L) {
 }
 
 static int c_thread_wait_wrapper(lua_State *L) {
-    int result = golapis_thread_wait(L, lua_isyieldable(L));
-    if (result == -3) {
-        return lua_yield(L, 0);
-    }
-    if (result < 0) {
-        return luaL_error(L, "%s", lua_tostring(L, -1));
-    }
-    return result;
+    return finish_parking_call(L, golapis_thread_wait(L, lua_isyieldable(L)));
 }
 
 static int c_thread_kill_wrapper(lua_State *L) {
@@ -416,14 +400,7 @@ static int c_semaphore_new_wrapper(lua_State *L) {
 }
 
 static int c_semaphore_wait_wrapper(lua_State *L) {
-    int result = golapis_semaphore_wait(L, lua_isyieldable(L));
-    if (result == -3) {
-        return lua_yield(L, 0);
-    }
-    if (result < 0) {
-        return luaL_error(L, "%s", lua_tostring(L, -1));
-    }
-    return result;
+    return finish_parking_call(L, golapis_semaphore_wait(L, lua_isyieldable(L)));
 }
 
 static int c_re_exec_wrapper(lua_State *L) {
@@ -550,7 +527,7 @@ static int c_socket_udp_new_wrapper(lua_State *L) {
 }
 
 static int c_udp_setpeername_wrapper(lua_State *L) {
-    return raise_on_error_marker(L, golapis_udp_setpeername(L, lua_isyieldable(L)));
+    return finish_parking_call(L, golapis_udp_setpeername(L, lua_isyieldable(L)));
 }
 
 static int c_udp_send_wrapper(lua_State *L) {
@@ -558,7 +535,7 @@ static int c_udp_send_wrapper(lua_State *L) {
 }
 
 static int c_udp_receive_wrapper(lua_State *L) {
-    return raise_on_error_marker(L, golapis_udp_receive(L, lua_isyieldable(L)));
+    return finish_parking_call(L, golapis_udp_receive(L, lua_isyieldable(L)));
 }
 
 static int c_udp_settimeout_wrapper(lua_State *L) {
@@ -583,19 +560,19 @@ static int c_socket_tcp_new_wrapper(lua_State *L) {
 }
 
 static int c_tcp_connect_wrapper(lua_State *L) {
-    return raise_on_error_marker(L, golapis_tcp_connect(L, lua_isyieldable(L)));
+    return finish_parking_call(L, golapis_tcp_connect(L, lua_isyieldable(L)));
 }
 
 static int c_tcp_send_wrapper(lua_State *L) {
-    return raise_on_error_marker(L, golapis_tcp_send(L, lua_isyieldable(L)));
+    return finish_parking_call(L, golapis_tcp_send(L, lua_isyieldable(L)));
 }
 
 static int c_tcp_receive_wrapper(lua_State *L) {
-    return raise_on_error_marker(L, golapis_tcp_receive(L, lua_isyieldable(L)));
+    return finish_parking_call(L, golapis_tcp_receive(L, lua_isyieldable(L)));
 }
 
 static int c_tcp_receiveany_wrapper(lua_State *L) {
-    return raise_on_error_marker(L, golapis_tcp_receiveany(L, lua_isyieldable(L)));
+    return finish_parking_call(L, golapis_tcp_receiveany(L, lua_isyieldable(L)));
 }
 
 static int c_tcp_settimeout_wrapper(lua_State *L) {
@@ -623,7 +600,7 @@ static int c_tcp_setkeepalive_wrapper(lua_State *L) {
 }
 
 static int c_tcp_sslhandshake_wrapper(lua_State *L) {
-    return raise_on_error_marker(L, golapis_tcp_sslhandshake(L, lua_isyieldable(L)));
+    return finish_parking_call(L, golapis_tcp_sslhandshake(L, lua_isyieldable(L)));
 }
 
 static int c_tcp_getreusedtimes_wrapper(lua_State *L) {
@@ -659,7 +636,7 @@ static int c_get_phase_wrapper(lua_State *L) {
 }
 
 static int c_location_capture_wrapper(lua_State *L) {
-    return raise_on_error_marker(L, golapis_location_capture(L, lua_isyieldable(L)));
+    return finish_parking_call(L, golapis_location_capture(L, lua_isyieldable(L)));
 }
 
 // Shared dict wrappers: a negative return from the Go function means a Lua
@@ -1201,7 +1178,7 @@ func golapis_http_request(L *C.lua_State, yieldable C.int) C.int {
 		return 2
 	}
 	if !checkYieldable(L, yieldable) {
-		return -2
+		return C.GOLAPIS_RAISE
 	}
 	issuingCo := thread.curCo // captured now; goroutines below must not read thread state
 
@@ -1237,7 +1214,7 @@ func golapis_http_request(L *C.lua_State, yieldable C.int) C.int {
 		}
 	}()
 
-	return C.lua_yield_wrapper(L, 0)
+	return C.GOLAPIS_PARK
 }
 
 // Helper functions for extracting fields from Lua tables
@@ -1358,7 +1335,7 @@ func golapis_http_request_internal(L *C.lua_State, yieldable C.int) C.int {
 		return 2
 	}
 	if !checkYieldable(L, yieldable) {
-		return -2
+		return C.GOLAPIS_RAISE
 	}
 	issuingCo := thread.curCo // captured now; goroutines below must not read thread state
 
@@ -1445,7 +1422,7 @@ func golapis_http_request_internal(L *C.lua_State, yieldable C.int) C.int {
 		}
 	}()
 
-	return C.lua_yield_wrapper(L, 0)
+	return C.GOLAPIS_PARK
 }
 
 //export golapis_location_capture
@@ -1479,7 +1456,7 @@ func golapis_location_capture(L *C.lua_State, yieldable C.int) C.int {
 		return 2
 	}
 	if !checkYieldable(L, yieldable) {
-		return -2
+		return C.GOLAPIS_RAISE
 	}
 
 	httpReq := &http.Request{
@@ -1555,7 +1532,7 @@ func golapis_location_capture(L *C.lua_State, yieldable C.int) C.int {
 		}()
 	}
 
-	return C.lua_yield_wrapper(L, 0)
+	return C.GOLAPIS_PARK
 }
 
 //export golapis_sleep
@@ -1600,7 +1577,7 @@ func golapis_sleep(L *C.lua_State, yieldable C.int) C.int {
 	}
 	// Checked before the entry exists: a failed yield must not leave one
 	if !checkYieldable(L, yieldable) {
-		return -2
+		return C.GOLAPIS_RAISE
 	}
 	// thread.kill or request abort drops the entry instead of leaving it in
 	// the heap until it fires
@@ -1618,7 +1595,7 @@ func golapis_sleep(L *C.lua_State, yieldable C.int) C.int {
 	}
 	issuingCo.pendingIO = entry
 
-	return C.lua_yield_wrapper(L, 0)
+	return C.GOLAPIS_PARK
 }
 
 //export golapis_exit
@@ -2945,7 +2922,7 @@ func golapis_req_read_body(L *C.lua_State, yieldable C.int) C.int {
 	}
 
 	if !checkYieldable(L, yieldable) {
-		return -2
+		return C.GOLAPIS_RAISE
 	}
 	req.bodyRead = true
 
@@ -2972,7 +2949,7 @@ func golapis_req_read_body(L *C.lua_State, yieldable C.int) C.int {
 		}
 	}()
 
-	return C.lua_yield_wrapper(L, 0)
+	return C.GOLAPIS_PARK
 }
 
 //export golapis_req_get_body_data
