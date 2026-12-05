@@ -3225,6 +3225,19 @@ func checkYieldable(L *C.lua_State, yieldable C.int) bool {
 	return false
 }
 
+// hasMetatable reports whether the value at idx carries the registry
+// metatable called name, which is what identifies a userdata's Go type: the
+// ID stored in it means nothing to another type's registry.
+func hasMetatable(L *C.lua_State, idx C.int, name *C.char) bool {
+	if C.lua_getmetatable(L, idx) == 0 {
+		return false
+	}
+	C.luaL_getmetatable_wrapper(L, name)
+	same := C.lua_rawequal(L, -1, -2) != 0
+	C.lua_pop_wrapper(L, 2)
+	return same
+}
+
 // pushGoString pushes a Go string to the Lua stack without allocating a C string.
 // Uses lua_pushlstring with direct pointer access for better performance (~70ns savings).
 func pushGoString(L *C.lua_State, s string) {

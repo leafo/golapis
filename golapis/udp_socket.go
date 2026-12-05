@@ -155,6 +155,9 @@ func unregisterUDPSocket(id uint64) {
 
 // getUDPSocketFromUserdata extracts the UDPSocket from Lua userdata at stack index
 func getUDPSocketFromUserdata(L *C.lua_State, idx C.int) (*UDPSocket, uint64) {
+	if !hasMetatable(L, idx, cStrUDPMetatable) {
+		return nil, 0
+	}
 	ptr := C.lua_touserdata_wrapper(L, idx)
 	if ptr == nil {
 		return nil, 0

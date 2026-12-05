@@ -96,6 +96,9 @@ func pushTCPSocketUserdata(L *C.lua_State, id uint64) {
 
 // getTCPSocketFromUserdata extracts the TCPSocket from Lua userdata at stack index
 func getTCPSocketFromUserdata(L *C.lua_State, idx C.int) (*TCPSocket, uint64) {
+	if !hasMetatable(L, idx, cStrTCPMetatable) {
+		return nil, 0
+	}
 	ptr := C.lua_touserdata_wrapper(L, idx)
 	if ptr == nil {
 		return nil, 0

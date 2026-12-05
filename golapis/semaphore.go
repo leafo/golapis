@@ -144,13 +144,7 @@ func unregisterSemaphore(id uint64) {
 // getSemaphoreFromUserdata extracts the Semaphore at stack index 1, verifying
 // its metatable so foreign userdata can't be misinterpreted
 func getSemaphoreFromUserdata(L *C.lua_State) (*Semaphore, uint64) {
-	if C.lua_getmetatable(L, 1) == 0 {
-		return nil, 0
-	}
-	C.luaL_getmetatable_wrapper(L, cStrSemaphoreMetatable)
-	same := C.lua_rawequal(L, -1, -2) != 0
-	C.lua_pop_wrapper(L, 2)
-	if !same {
+	if !hasMetatable(L, 1, cStrSemaphoreMetatable) {
 		return nil, 0
 	}
 	ptr := C.lua_touserdata_wrapper(L, 1)
@@ -314,6 +308,9 @@ func golapis_semaphore_count(L *C.lua_State) C.int {
 
 //export golapis_semaphore_gc
 func golapis_semaphore_gc(L *C.lua_State) C.int {
+	if !hasMetatable(L, 1, cStrSemaphoreMetatable) {
+		return 0
+	}
 	ptr := C.lua_touserdata_wrapper(L, 1)
 	if ptr != nil {
 		id := *(*uint64)(ptr)

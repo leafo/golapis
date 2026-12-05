@@ -2100,3 +2100,78 @@ func TestTCPSocketYieldRefusalPreservesState(t *testing.T) {
 		t.Errorf("output = %q, want %q", output, want)
 	}
 }
+
+func TestSocketMethodsRejectForeignSelf(t *testing.T) {
+	addr, cleanup := startTCPEchoServer(t)
+	defer cleanup()
+
+	// Give the two sockets below the same ID, so that without a type check
+	// each misdirected call would land on the other one
+	tcpSocketMu.Lock()
+	udpSocketMu.Lock()
+	seq := max(tcpSocketIDSeq, udpSocketIDSeq)
+	tcpSocketIDSeq, udpSocketIDSeq = seq, seq
+	udpSocketMu.Unlock()
+	tcpSocketMu.Unlock()
+
+	out, err := runTCPTest(t, `
+		local tcp = golapis.socket.tcp()
+		assert(tcp:connect("`+addr.IP.String()+`", `+itoa(addr.Port)+`))
+		local udp = golapis.socket.udp()
+		assert(udp:setpeername("`+addr.IP.String()+`", `+itoa(addr.Port)+`))
+
+		golapis.say(tcp.send(udp, "x\n"))
+		golapis.say(tcp.close(udp))
+		golapis.say(udp.send(tcp, "x"))
+		golapis.say(udp.close(tcp))
+		golapis.say(tcp.send({}, "x\n"))
+		golapis.say(tcp.send(golapis.null, "x\n"))
+
+		assert(tcp:send("still here\n"))
+		golapis.say(tcp:receive("*l"))
+		golapis.say(udp:send("x"))
+	`)
+	if err != nil {
+		t.Fatalf("Lua error: %v", err)
+	}
+	want := strings.Repeat("nilinvalid socket\n", 6) + "still here\n1\n"
+	if out != want {
+		t.Errorf("output = %q, want %q", out, want)
+	}
+}
+
+func TestUserdataHandlersIgnoreForeignValues(t *testing.T) {
+	addr, cleanup := startTCPWriteServer(t, []byte("line\n"))
+	defer cleanup()
+
+	// IDs are per type and start alike, so an unchecked handler would treat
+	// the socket's ID as a semaphore's or a reader's
+	semaphoreMu.Lock()
+	tcpSocketMu.Lock()
+	untilReaderMu.Lock()
+	seq := max(semaphoreIDSeq, tcpSocketIDSeq, untilReaderIDSeq)
+	semaphoreIDSeq, tcpSocketIDSeq, untilReaderIDSeq = seq, seq, seq
+	untilReaderMu.Unlock()
+	tcpSocketMu.Unlock()
+	semaphoreMu.Unlock()
+
+	out, err := runTCPTest(t, `
+		local sema = golapis.semaphore.new(1)
+		local sock = golapis.socket.tcp()
+		assert(sock:connect("`+addr.IP.String()+`", `+itoa(addr.Port)+`))
+
+		getmetatable(sema).__gc(sock)
+		golapis.say(sema:count())
+
+		local iter = sock:receiveuntil("\n")
+		debug.setupvalue(iter, 2, sock)
+		golapis.say(iter())
+		golapis.say(sock:receiveuntil("\n")())
+	`)
+	if err != nil {
+		t.Fatalf("Lua error: %v", err)
+	}
+	if want := "1\nnilclosed\nline\n"; out != want {
+		t.Errorf("output = %q, want %q", out, want)
+	}
+}

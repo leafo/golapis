@@ -54,13 +54,7 @@ func shdictRaise(L *C.lua_State, msg string) C.int {
 // shdictZone extracts the SharedDict from the userdata at stack index 1,
 // verifying its metatable so foreign userdata can't be misinterpreted.
 func shdictZone(L *C.lua_State) *SharedDict {
-	if C.lua_getmetatable(L, 1) == 0 {
-		return nil
-	}
-	C.luaL_getmetatable_wrapper(L, cStrShdictMetatable)
-	eq := C.lua_rawequal(L, -1, -2)
-	C.lua_pop_wrapper(L, 2)
-	if eq == 0 {
+	if !hasMetatable(L, 1, cStrShdictMetatable) {
 		return nil
 	}
 

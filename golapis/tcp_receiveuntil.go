@@ -288,7 +288,11 @@ func golapis_tcp_receiveuntil_iterator(L *C.lua_State, yieldable C.int) C.int {
 		return 2
 	}
 
-	readerPtr := C.lua_touserdata_wrapper(L, C.lua_upvalueindex_wrapper(2))
+	// debug.setupvalue can put anything here
+	var readerPtr unsafe.Pointer
+	if hasMetatable(L, C.lua_upvalueindex_wrapper(2), cStrUntilReaderMetaTb) {
+		readerPtr = C.lua_touserdata_wrapper(L, C.lua_upvalueindex_wrapper(2))
+	}
 	var reader *tcpUntilReader
 	if readerPtr != nil {
 		reader = getUntilReaderByID(*(*uint64)(readerPtr))
@@ -460,6 +464,9 @@ func golapis_tcp_receiveuntil_iterator(L *C.lua_State, yieldable C.int) C.int {
 
 //export golapis_tcp_until_reader_gc
 func golapis_tcp_until_reader_gc(L *C.lua_State) C.int {
+	if !hasMetatable(L, 1, cStrUntilReaderMetaTb) {
+		return 0
+	}
 	ptr := C.lua_touserdata_wrapper(L, 1)
 	if ptr != nil {
 		unregisterUntilReader(*(*uint64)(ptr))
