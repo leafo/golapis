@@ -84,6 +84,8 @@ extern int golapis_tcp_settimeouts(lua_State *L);
 extern int golapis_tcp_close(lua_State *L);
 extern int golapis_tcp_setkeepalive(lua_State *L);
 extern int golapis_tcp_getreusedtimes(lua_State *L);
+extern int golapis_tcp_setoption(lua_State *L);
+extern int golapis_tcp_getoption(lua_State *L);
 extern int golapis_tcp_gc(lua_State *L);
 extern int golapis_tcp_receiveuntil(lua_State *L);
 extern int golapis_tcp_until_reader_gc(lua_State *L);
@@ -605,6 +607,14 @@ static int c_tcp_getreusedtimes_wrapper(lua_State *L) {
     return golapis_tcp_getreusedtimes(L);
 }
 
+static int c_tcp_setoption_wrapper(lua_State *L) {
+    return finish_parking_call(L, golapis_tcp_setoption(L));
+}
+
+static int c_tcp_getoption_wrapper(lua_State *L) {
+    return finish_parking_call(L, golapis_tcp_getoption(L));
+}
+
 static int c_tcp_gc_wrapper(lua_State *L) {
     return golapis_tcp_gc(L);
 }
@@ -782,6 +792,10 @@ static void init_tcp_socket_metatable(lua_State *L) {
     lua_setfield(L, -2, "sslhandshake");
     lua_pushcfunction(L, c_tcp_getreusedtimes_wrapper);
     lua_setfield(L, -2, "getreusedtimes");
+    lua_pushcfunction(L, c_tcp_setoption_wrapper);
+    lua_setfield(L, -2, "setoption");
+    lua_pushcfunction(L, c_tcp_getoption_wrapper);
+    lua_setfield(L, -2, "getoption");
     lua_setfield(L, -2, "__index");  // metatable.__index = methods table
 
     // GC metamethod

@@ -396,12 +396,22 @@ TCP cosocket API compatible with `ngx.socket.tcp`.
 | `sock:close()` | Close the socket |
 | `sock:setkeepalive()` | Return to connection pool (stub) |
 | `sock:getreusedtimes()` | Get pool reuse count (always 0) |
+| `sock:setoption(name, value)` | Set a socket option on a connected socket |
+| `sock:getoption(name)` | Read a socket option as a number |
 
 **Return values:**
 - `connect` returns `1` on success, `nil, error` on failure
 - `send` returns bytes sent on success, `nil, error` on failure
 - `receive` returns `data` on success, `nil, error, partial` on failure
 - `receiveany` returns `data` on success, `nil, error` on failure
+- `setoption` returns `true` on success, `nil, error` on failure
+- `getoption` returns a number (`0` or `1` for on/off options), or `nil, error`
+
+**Socket options:** `keepalive`, `reuseaddr`, `tcp-nodelay`, `sndbuf`, `rcvbuf`,
+`keepintvl` and `keepcnt` (the last two not on Windows). Values are numbers or
+booleans. Unlike nginx, Go enables `keepalive` and `tcp-nodelay` on every TCP
+connection it opens, so both read back as `1` on a new socket. On a `unix:`
+socket the TCP-level options return an error.
 
 **Async behavior:** `connect`, `receive`, and `receiveany` are async and yield the current coroutine.
 
