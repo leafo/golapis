@@ -654,3 +654,130 @@ func TestYieldingBindingsRaiseAcrossCCallBoundary(t *testing.T) {
 		t.Errorf("Unexpected body: %q, want %q", body, "hello\n")
 	}
 }
+
+// runLuaWithSlowBody runs code against a request whose body arrives 100ms
+// after the request starts, so a read_body call has to park.
+func runLuaWithSlowBody(t *testing.T, body string, maxBodySize int64, code string) (string, error) {
+	t.Helper()
+
+	gls := NewGolapisLuaState()
+	if gls == nil {
+		t.Fatal("Failed to create Lua state")
+	}
+	defer gls.Close()
+
+	gls.Start()
+	defer gls.Stop()
+
+	pr, pw := io.Pipe()
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		pw.Write([]byte(body))
+		pw.Close()
+	}()
+
+	w := httptest.NewRecorder()
+	req := NewGolapisRequest(httptest.NewRequest("POST", "/test", pr))
+	req.maxBodySize = maxBodySize
+
+	resp := make(chan *StateResponse, 1)
+	gls.eventChan <- &StateEvent{
+		Type:         EventRunString,
+		Code:         code,
+		OutputWriter: req.WrapResponseWriter(w),
+		Request:      req,
+		Response:     resp,
+	}
+
+	result := <-resp
+	gls.Wait()
+	req.FlushHeaders(w)
+	return w.Body.String(), result.Error
+}
+
+// A read_body call made while another coroutine's read is still in flight
+// must wait for that read, not report success with no body.
+func TestReadBodyConcurrentCallers(t *testing.T) {
+	out, err := runLuaWithSlowBody(t, "hello", 0, `
+		local function read()
+			local ok, err = golapis.req.read_body()
+			return tostring(golapis.req.get_body_data()), tostring(err)
+		end
+		local a = golapis.thread.spawn(read)
+		local b = golapis.thread.spawn(read)
+		golapis.say("main: ", read())
+		golapis.say("a: ", select(2, golapis.thread.wait(a)))
+		golapis.say("b: ", select(2, golapis.thread.wait(b)))
+		golapis.say("again: ", read())
+	`)
+	if err != nil {
+		t.Fatalf("Lua error: %v", err)
+	}
+	want := "main: hellonil\na: hellonil\nb: hellonil\nagain: hellonil\n"
+	if out != want {
+		t.Errorf("output = %q, want %q", out, want)
+	}
+}
+
+func TestReadBodyConcurrentCallersShareError(t *testing.T) {
+	out, err := runLuaWithSlowBody(t, "too long for the limit", 4, `
+		local function read()
+			local ok, err = golapis.req.read_body()
+			return tostring(ok) .. " " .. tostring(err)
+		end
+		local a = golapis.thread.spawn(read)
+		golapis.say("main: ", read())
+		golapis.say("a: ", select(2, golapis.thread.wait(a)))
+		golapis.say("again: ", read())
+	`)
+	if err != nil {
+		t.Fatalf("Lua error: %v", err)
+	}
+	msg := "nil " + ErrBodyTooLarge.Error()
+	want := "main: " + msg + "\na: " + msg + "\nagain: " + msg + "\n"
+	if out != want {
+		t.Errorf("output = %q, want %q", out, want)
+	}
+}
+
+// The reader being killed mid-read must not strand the callers waiting on it.
+func TestReadBodyWaiterSurvivesKilledReader(t *testing.T) {
+	out, err := runLuaWithSlowBody(t, "hello", 0, `
+		local reader = golapis.thread.spawn(function() golapis.req.read_body() end)
+		local waiter = golapis.thread.spawn(function()
+			golapis.req.read_body()
+			return golapis.req.get_body_data()
+		end)
+		assert(golapis.thread.kill(reader))
+		golapis.say("waiter: ", select(2, golapis.thread.wait(waiter)))
+		golapis.req.read_body()
+		golapis.say("main: ", golapis.req.get_body_data())
+	`)
+	if err != nil {
+		t.Fatalf("Lua error: %v", err)
+	}
+	want := "waiter: hello\nmain: hello\n"
+	if out != want {
+		t.Errorf("output = %q, want %q", out, want)
+	}
+}
+
+// While a read is in flight the body is neither available nor free for a
+// raw socket to take over.
+func TestReadBodyInFlightIsNotYetRead(t *testing.T) {
+	out, err := runLuaWithSlowBody(t, "a=1", 0, `
+		local reader = golapis.thread.spawn(function() golapis.req.read_body() end)
+		golapis.say("args: ", select(2, golapis.req.get_post_args()))
+		golapis.say("data: ", tostring(golapis.req.get_body_data()))
+		golapis.say("socket: ", select(2, golapis.req.socket(true)))
+		golapis.thread.wait(reader)
+		golapis.say("after: ", golapis.req.get_post_args().a)
+	`)
+	if err != nil {
+		t.Fatalf("Lua error: %v", err)
+	}
+	want := "args: request body not read\ndata: nil\nsocket: request body is being read\nafter: 1\n"
+	if out != want {
+		t.Errorf("output = %q, want %q", out, want)
+	}
+}

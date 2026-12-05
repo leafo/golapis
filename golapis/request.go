@@ -23,6 +23,9 @@ type GolapisRequest struct {
 	bodyRead bool   // Whether body has been read
 	bodyData []byte // Cached body content
 	bodyErr  error  // Error from reading body (if any)
+	// The read in flight, from the moment read_body parks until its result
+	// is committed to the fields above
+	bodyPending *pendingBody
 
 	// Configuration
 	maxBodySize int64 // max body size in bytes (0 = unlimited)
@@ -151,7 +154,7 @@ func (w *headerFlushingWriter) SendHeaders() {
 // kept alive unless the body does get read.
 func (w *headerFlushingWriter) keepUnreadBody() {
 	r := w.request
-	if r.HeadersSent || r.bodyRead || r.Request.ContentLength == 0 {
+	if r.HeadersSent || r.BodyWasRead() || r.Request.ContentLength == 0 {
 		return
 	}
 	// Not supported by every writer (e.g. httptest.ResponseRecorder); then
@@ -193,6 +196,15 @@ func (r *GolapisRequest) WrapResponseWriter(w http.ResponseWriter) *headerFlushi
 	}
 }
 
+// pendingBody is one read of the request body that any number of coroutines
+// may be waiting on. data and err are written by the reading goroutine before
+// it closes done.
+type pendingBody struct {
+	done chan struct{}
+	data []byte
+	err  error
+}
+
 // readBodyLimited reads the full request body, enforcing maxBodySize
 // (0 = unlimited) and closing the body when done. It is called from a
 // goroutine off the event loop, so it must not touch GolapisRequest fields;
@@ -220,9 +232,10 @@ func readBodyLimited(body io.ReadCloser, maxBodySize int64) ([]byte, error) {
 	return data, nil
 }
 
-// BodyWasRead returns true if ReadBody has been called
+// BodyWasRead reports whether the body has been read and its result stored.
+// It is false while a read is still in flight.
 func (r *GolapisRequest) BodyWasRead() bool {
-	return r.bodyRead
+	return r.bodyRead && r.bodyPending == nil
 }
 
 // GetBody returns the cached body data (nil if not yet read)

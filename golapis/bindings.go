@@ -2923,63 +2923,84 @@ func golapis_req_read_body(L *C.lua_State, yieldable C.int) C.int {
 
 	req := thread.request
 
-	// Already read - return cached result without yielding
-	if req.bodyRead {
-		if req.bodyErr != nil {
+	pending := req.bodyPending
+	if pending == nil {
+		// Already read - return cached result without yielding
+		if req.bodyRead {
+			if req.bodyErr != nil {
+				C.lua_pushnil(L)
+				pushGoString(L, req.bodyErr.Error())
+				return 2
+			}
+			return 0
+		}
+
+		// Once the raw socket owns the connection the body can't be read through
+		// net/http anymore; both would be reading the same stream
+		if req.Hijacked() {
+			C.lua_pushnil(L)
+			pushGoString(L, ErrRawSocketAcquired.Error())
+			return 2
+		}
+
+		if req.Request.Body == nil {
+			req.bodyRead = true
+			return 0
+		}
+
+		// Check Content-Length header first for early rejection
+		if req.maxBodySize > 0 && req.Request.ContentLength > req.maxBodySize {
+			req.bodyRead = true
+			req.Request.Body.Close()
+			req.bodyErr = ErrBodyTooLarge
 			C.lua_pushnil(L)
 			pushGoString(L, req.bodyErr.Error())
 			return 2
 		}
-		return 0
-	}
-
-	// Once the raw socket owns the connection the body can't be read through
-	// net/http anymore; both would be reading the same stream
-	if req.Hijacked() {
-		C.lua_pushnil(L)
-		pushGoString(L, ErrRawSocketAcquired.Error())
-		return 2
-	}
-
-	if req.Request.Body == nil {
-		req.bodyRead = true
-		return 0
-	}
-
-	// Check Content-Length header first for early rejection
-	if req.maxBodySize > 0 && req.Request.ContentLength > req.maxBodySize {
-		req.bodyRead = true
-		req.Request.Body.Close()
-		req.bodyErr = ErrBodyTooLarge
-		C.lua_pushnil(L)
-		pushGoString(L, req.bodyErr.Error())
-		return 2
 	}
 
 	if !checkYieldable(L, yieldable) {
 		return C.GOLAPIS_RAISE
 	}
-	req.bodyRead = true
 
-	// Read the body off the event loop so a slow client can't stall the VM,
-	// then resume this coroutine with the result. The request fields are only
-	// written in OnResume, which runs on the event-loop goroutine.
+	// The body is read off the event loop so a slow client can't stall the
+	// VM. The first caller starts the read; a caller that arrives while it is
+	// in flight waits on the same one. Each is resumed by its own event, so
+	// the result reaches the waiters even if the coroutine that started the
+	// read is killed.
+	starting := pending == nil
+	if starting {
+		pending = &pendingBody{done: make(chan struct{})}
+		req.bodyPending = pending
+		req.bodyRead = true
+	}
 	body := req.Request.Body
 	maxBodySize := req.maxBodySize
 	go func() {
-		data, err := readBodyLimited(body, maxBodySize)
+		if starting {
+			pending.data, pending.err = readBodyLimited(body, maxBodySize)
+			close(pending.done)
+		} else {
+			<-pending.done
+		}
 		var resumeValues []interface{}
-		if err != nil {
-			resumeValues = []interface{}{nil, err.Error()}
+		if pending.err != nil {
+			resumeValues = []interface{}{nil, pending.err.Error()}
 		}
 		thread.state.eventChan <- &StateEvent{
 			Type:         EventResumeThread,
 			Thread:       thread,
 			Co:           issuingCo,
 			ResumeValues: resumeValues,
+			// Runs on the event-loop goroutine, the only place the request
+			// fields are written. Whichever waiter's event arrives first
+			// commits; it runs for a stale event too.
 			OnResume: func(event *StateEvent) {
-				req.bodyData = data
-				req.bodyErr = err
+				if req.bodyPending == pending {
+					req.bodyData = pending.data
+					req.bodyErr = pending.err
+					req.bodyPending = nil
+				}
 			},
 		}
 	}()
@@ -3176,8 +3197,6 @@ func (gls *GolapisLuaState) runBootstrap() error {
 	return nil
 }
 
-// pushGoString pushes a Go string to the Lua stack without allocating a C string.
-// Uses lua_pushlstring with direct pointer access for better performance (~70ns savings).
 // checkYieldable reports whether the coroutine can yield from here. A yield
 // across a C-call boundary (e.g. inside a string.gsub callback) raises
 // instead, so bindings that set scheduler state before yielding must check
@@ -3192,6 +3211,8 @@ func checkYieldable(L *C.lua_State, yieldable C.int) bool {
 	return false
 }
 
+// pushGoString pushes a Go string to the Lua stack without allocating a C string.
+// Uses lua_pushlstring with direct pointer access for better performance (~70ns savings).
 func pushGoString(L *C.lua_State, s string) {
 	if len(s) == 0 {
 		C.lua_pushlstring(L, nil, 0)

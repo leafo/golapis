@@ -671,3 +671,31 @@ func TestResumeEventForUnknownCoroutineIsDropped(t *testing.T) {
 		t.Errorf("line = %q", line)
 	}
 }
+
+func TestReadBodyInFlightSurvivesSendHeaders(t *testing.T) {
+	// The rest of the body is only sent once the response headers arrive,
+	// so this hangs if writing them makes net/http drain the body itself
+	_, server := startRawSocketServer(t, `
+		local reader = golapis.thread.spawn(function()
+			local _, err = golapis.req.read_body()
+			return err or golapis.req.get_body_data()
+		end)
+		assert(golapis.send_headers())
+		assert(golapis.flush(true))
+		golapis.say("body: ", select(2, golapis.thread.wait(reader)))
+	`)
+
+	conn, reader, resp := dialRawRequest(t, server,
+		"POST / HTTP/1.1\r\nHost: test\r\nContent-Length: 5\r\n\r\nhel")
+	if _, err := io.WriteString(conn, "lo"); err != nil {
+		t.Fatalf("write rest of body: %v", err)
+	}
+	resp.Body = http.NoBody
+	line, err := reader.ReadString('\n')
+	for err == nil && !strings.HasPrefix(line, "body: ") {
+		line, err = reader.ReadString('\n')
+	}
+	if line != "body: hello\n" {
+		t.Errorf("line = %q, err = %v", line, err)
+	}
+}

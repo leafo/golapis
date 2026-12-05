@@ -2,9 +2,9 @@ package golapis
 
 import "testing"
 
-// Errors raised by user metamethods the bindings invoke, and the table
-// shapes that used to trip lua_next, must reach Lua as catchable errors with
-// the original error value.
+// Errors raised by user metamethods the bindings invoke must reach Lua as
+// catchable errors carrying the original error value, and a headers table
+// with array entries or a metamethod called on a non-table must not be fatal.
 func TestUserMetamethodErrorsAreCatchable(t *testing.T) {
 	w, _, err := runLuaWithHTTP(t, `
 		local function raises(expected, fn, ...)

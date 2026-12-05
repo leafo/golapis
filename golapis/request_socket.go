@@ -116,6 +116,14 @@ func golapis_req_socket(L *C.lua_State) C.int {
 		return 2
 	}
 
+	// The read_body goroutine is still reading the connection through
+	// net/http; a raw socket would be a second reader on the same stream
+	if thread.request.bodyPending != nil {
+		C.lua_pushnil(L)
+		pushGoString(L, "request body is being read")
+		return 2
+	}
+
 	conn, buffered, err := w.Hijack()
 	if err != nil {
 		C.lua_pushnil(L)
