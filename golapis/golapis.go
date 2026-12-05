@@ -16,9 +16,20 @@ static const char* get_luajit_version() {
 }
 
 static int panic_handler(lua_State *L) {
+    // Building the traceback allocates, and a failed allocation lands back
+    // here on the same thread
+    static __thread int reentered = 0;
     const char *msg = lua_tostring(L, -1);
-    if (msg == NULL) msg = "error object is not a string";
-    printf("PANIC: unprotected error in call to Lua API (%s)\n", msg);
+    if (msg == NULL) {
+        fprintf(stderr, "PANIC: unprotected error in call to Lua API (error object is a %s value)\n", luaL_typename(L, -1));
+    } else {
+        fprintf(stderr, "PANIC: unprotected error in call to Lua API (%s)\n", msg);
+    }
+    if (!reentered) {
+        reentered = 1;
+        luaL_traceback(L, L, NULL, 0);
+        fprintf(stderr, "%s\n", lua_tostring(L, -1));
+    }
     return 0;
 }
 
