@@ -45,7 +45,7 @@ extern int golapis_hmac_sha1(lua_State *L);
 extern int golapis_encode_base64(lua_State *L);
 extern int golapis_decode_base64(lua_State *L);
 extern int golapis_decode_base64mime(lua_State *L);
-extern int golapis_exit(lua_State *L);
+extern int golapis_exit(lua_State *L, int yieldable);
 extern int golapis_coroutine_create(lua_State *L);
 extern int golapis_coroutine_resume(lua_State *L, int yieldable);
 extern int golapis_coroutine_yield(lua_State *L, int yieldable);
@@ -315,18 +315,7 @@ static int c_decode_base64mime_wrapper(lua_State *L) {
 }
 
 static int c_exit_wrapper(lua_State *L) {
-    // golapis_exit records the exit on the thread, which must not happen if
-    // the yield below is going to fail
-    if (!lua_isyieldable(L)) {
-        return luaL_error(L, "attempt to yield across C-call boundary");
-    }
-    int result = golapis_exit(L);
-    if (result < 0) {
-        // Error - message is on stack
-        return luaL_error(L, "%s", lua_tostring(L, -1));
-    }
-    // Success - yield from C (not Go, since yield uses longjmp)
-    return lua_yield(L, 0);
+    return finish_parking_call(L, golapis_exit(L, lua_isyieldable(L)));
 }
 
 static int c_coroutine_create_wrapper(lua_State *L) {
@@ -1633,13 +1622,13 @@ func golapis_sleep(L *C.lua_State, yieldable C.int) C.int {
 }
 
 //export golapis_exit
-func golapis_exit(L *C.lua_State) C.int {
+func golapis_exit(L *C.lua_State, yieldable C.int) C.int {
 	// Get optional status code (default 0 = 200 OK)
 	status := 0
 	if C.lua_gettop(L) >= 1 {
 		if C.lua_isnumber(L, 1) == 0 {
 			pushGoString(L, "exit status must be a number")
-			return -1 // Signal error to C wrapper
+			return C.GOLAPIS_RAISE
 		}
 		status = int(C.lua_tonumber(L, 1))
 	}
@@ -1647,19 +1636,23 @@ func golapis_exit(L *C.lua_State) C.int {
 	thread := getLuaThreadFromRegistry(L)
 	if thread == nil {
 		pushGoString(L, "exit: could not find thread context")
-		return -1
+		return C.GOLAPIS_RAISE
 	}
 
 	// Only allow in HTTP request context
 	if thread.request == nil {
 		pushGoString(L, "exit can only be called from HTTP request context")
-		return -1
+		return C.GOLAPIS_RAISE
 	}
 
 	// Validate status (0 means default, or 100-599)
 	if status != 0 && (status < 100 || status > 599) {
 		pushGoString(L, fmt.Sprintf("invalid exit status: %d", status))
-		return -1
+		return C.GOLAPIS_RAISE
+	}
+
+	if !checkYieldable(L, yieldable) {
+		return C.GOLAPIS_RAISE
 	}
 
 	// Set response status if headers not sent
@@ -1669,12 +1662,10 @@ func golapis_exit(L *C.lua_State) C.int {
 		}
 	}
 
-	// Store exit state on the thread and signal success
-	// The C wrapper will do the actual yield
 	thread.exited = true
 	thread.exitCode = status
 
-	return 0 // Success - C wrapper will yield
+	return C.GOLAPIS_PARK
 }
 
 //export golapis_coroutine_create

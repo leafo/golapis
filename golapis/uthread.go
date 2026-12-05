@@ -99,9 +99,6 @@ func golapis_thread_wait(L *C.lua_State, yieldable C.int) C.int {
 		pushGoString(L, "thread.wait: no thread context")
 		return C.GOLAPIS_RAISE
 	}
-	if !checkYieldable(L, yieldable) {
-		return C.GOLAPIS_RAISE
-	}
 
 	nargs := C.lua_gettop(L)
 	if nargs == 0 {
@@ -144,6 +141,9 @@ func golapis_thread_wait(L *C.lua_State, yieldable C.int) C.int {
 		pending = append(pending, coctx)
 	}
 
+	if !checkYieldable(L, yieldable) {
+		return C.GOLAPIS_RAISE
+	}
 	parent.waitingOn = pending
 	if debugEnabled {
 		debugLog("thread.wait: co=%p parked on %d threads", L, len(pending))

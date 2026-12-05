@@ -297,6 +297,20 @@ func golapis_tcp_settimeouts(L *C.lua_State) C.int {
 	return 0
 }
 
+// dropConn closes the connection a socket is being pointed away from
+func (sock *TCPSocket) dropConn() {
+	if sock.connected && sock.conn != nil {
+		sock.conn.Close()
+		sock.conn = nil
+		sock.connected = false
+		sock.isUnix = false
+		sock.readBuf = nil
+		sock.readBufPos = 0
+		sock.activeUntilReader = nil
+		sock.gen++
+	}
+}
+
 //export golapis_tcp_connect
 func golapis_tcp_connect(L *C.lua_State, yieldable C.int) C.int {
 	sock, sockID := getTCPSocketFromUserdata(L, 1)
@@ -323,23 +337,6 @@ func golapis_tcp_connect(L *C.lua_State, yieldable C.int) C.int {
 		C.lua_pushnil(L)
 		pushGoString(L, "attempt to connect a request socket")
 		return 2
-	}
-
-	// If already connected, close existing connection. Checked first: the
-	// reconnect may need to park, and a failed yield must not cost the caller
-	// the connection it had.
-	if sock.connected && sock.conn != nil {
-		if !checkYieldable(L, yieldable) {
-			return C.GOLAPIS_RAISE
-		}
-		sock.conn.Close()
-		sock.conn = nil
-		sock.connected = false
-		sock.isUnix = false
-		sock.readBuf = nil
-		sock.readBufPos = 0
-		sock.activeUntilReader = nil
-		sock.gen++
 	}
 
 	thread := getLuaThreadFromRegistry(L)
@@ -385,21 +382,26 @@ func golapis_tcp_connect(L *C.lua_State, yieldable C.int) C.int {
 	if isUnix {
 		path := arg1[5:]
 		timeout := sock.connectTimeout
-		gen := sock.gen
 
-		// Compute pool key and save socket metadata before any pool/dial work.
 		poolKey := customPool
 		if poolKey == "" {
 			poolKey = "unix:" + path
 		}
-		sock.poolKey = poolKey
-		sock.poolSize = customPoolSize
-		sock.host = ""
-		sock.port = 0
-		sock.unixPath = path
+		// Run only once the call can no longer be refused, so a connect that
+		// raises or returns an argument error leaves the socket on the
+		// connection it had
+		retarget := func() {
+			sock.dropConn()
+			sock.poolKey = poolKey
+			sock.poolSize = customPoolSize
+			sock.host = ""
+			sock.port = 0
+			sock.unixPath = path
+		}
 
 		// Try pool first — synchronous fast path on hit.
 		if entry, ok := tryTakeFromPool(thread.state, poolKey); ok {
+			retarget()
 			sock.conn = entry.conn
 			sock.connected = true
 			sock.isUnix = true
@@ -418,6 +420,8 @@ func golapis_tcp_connect(L *C.lua_State, yieldable C.int) C.int {
 		if !checkYieldable(L, yieldable) {
 			return C.GOLAPIS_RAISE
 		}
+		retarget()
+		gen := sock.gen
 		sock.connecting = true
 		issuingCo.pendingIO = sock
 		go func() {
@@ -491,22 +495,24 @@ func golapis_tcp_connect(L *C.lua_State, yieldable C.int) C.int {
 	port := int(portNum)
 	host := arg1
 	timeout := sock.connectTimeout
-	gen := sock.gen
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
 
-	// Compute pool key and save socket metadata.
 	poolKey := customPool
 	if poolKey == "" {
 		poolKey = host + ":" + strconv.Itoa(port)
 	}
-	sock.poolKey = poolKey
-	sock.poolSize = customPoolSize
-	sock.host = host
-	sock.port = port
-	sock.unixPath = ""
+	retarget := func() {
+		sock.dropConn()
+		sock.poolKey = poolKey
+		sock.poolSize = customPoolSize
+		sock.host = host
+		sock.port = port
+		sock.unixPath = ""
+	}
 
 	// Try pool first — synchronous fast path on hit.
 	if entry, ok := tryTakeFromPool(thread.state, poolKey); ok {
+		retarget()
 		sock.conn = entry.conn
 		sock.connected = true
 		sock.isUnix = false
@@ -525,6 +531,8 @@ func golapis_tcp_connect(L *C.lua_State, yieldable C.int) C.int {
 	if !checkYieldable(L, yieldable) {
 		return C.GOLAPIS_RAISE
 	}
+	retarget()
+	gen := sock.gen
 	sock.connecting = true
 	issuingCo.pendingIO = sock
 	go func() {

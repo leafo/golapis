@@ -337,17 +337,16 @@ func golapis_udp_setpeername(L *C.lua_State, yieldable C.int) C.int {
 		return 2
 	}
 
-	// Checked first: a domain name needs to park for the dial, and a failed
-	// yield must not cost the caller the peer it had
-	if sock.connected && sock.conn != nil {
-		if !checkYieldable(L, yieldable) {
-			return C.GOLAPIS_RAISE
+	// Deferred until just before each dial: an argument error or a refused
+	// yield leaves the socket on the peer it had
+	dropPeer := func() {
+		if sock.connected && sock.conn != nil {
+			sock.conn.Close()
+			sock.conn = nil
+			sock.connected = false
+			sock.isUnix = false
+			sock.gen++
 		}
-		sock.conn.Close()
-		sock.conn = nil
-		sock.connected = false
-		sock.isUnix = false
-		sock.gen++
 	}
 
 	thread := getLuaThreadFromRegistry(L)
@@ -390,6 +389,7 @@ func golapis_udp_setpeername(L *C.lua_State, yieldable C.int) C.int {
 			pushGoString(L, err.Error())
 			return 2
 		}
+		dropPeer()
 		conn, err := net.DialUnix("unixgram", localAddr, remoteAddr)
 		if err != nil {
 			C.lua_pushnil(L)
@@ -421,6 +421,7 @@ func golapis_udp_setpeername(L *C.lua_State, yieldable C.int) C.int {
 			localAddr = &net.UDPAddr{IP: net.ParseIP(sock.localAddr)}
 		}
 
+		dropPeer()
 		conn, err := net.DialUDP("udp", localAddr, &net.UDPAddr{IP: ip, Port: port})
 		if err != nil {
 			C.lua_pushnil(L)
@@ -436,11 +437,12 @@ func golapis_udp_setpeername(L *C.lua_State, yieldable C.int) C.int {
 	// Domain name - async dial (resolver handles multi-IP fallback)
 	// Capture values for goroutine (read-only in goroutine)
 	localAddrStr := sock.localAddr
-	gen := sock.gen
 
 	if !checkYieldable(L, yieldable) {
 		return C.GOLAPIS_RAISE
 	}
+	dropPeer()
+	gen := sock.gen
 	go func() {
 		var localAddr net.Addr
 		if localAddrStr != "" {
