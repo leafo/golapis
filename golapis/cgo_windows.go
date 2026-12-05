@@ -3,6 +3,6 @@
 package golapis
 
 /*
-#cgo LDFLAGS: -L../luajit/src -l:libluajit.a -lm
+#cgo LDFLAGS: ${SRCDIR}/../luajit/src/libluajit.a -lm
 */
 import "C"

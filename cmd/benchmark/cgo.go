@@ -2,8 +2,8 @@ package main
 
 /*
 #cgo CFLAGS: -I../../luajit/src
-#cgo linux LDFLAGS: -L../../luajit/src -l:libluajit.a -lm -ldl -rdynamic
-#cgo windows LDFLAGS: -L../../luajit/src -l:libluajit.a -lm
+#cgo linux LDFLAGS: ${SRCDIR}/../../luajit/src/libluajit.a -lm -ldl -rdynamic
+#cgo windows LDFLAGS: ${SRCDIR}/../../luajit/src/libluajit.a -lm
 
 #include "../../luajit/src/lua.h"
 #include "../../luajit/src/lauxlib.h"
