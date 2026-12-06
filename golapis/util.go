@@ -1,7 +1,6 @@
 package golapis
 
 import (
-	"net/url"
 	"strings"
 )
 
@@ -126,55 +125,62 @@ type queryArg struct {
 	isBoolean bool
 }
 
-// parseQueryString parses a raw query string with nginx-lua compatible behavior:
-// - "?foo" (no =) returns foo=true
-// - "?foo=" returns foo=""
-// - "?foo=bar" returns foo="bar"
-// - Multiple values for same key are returned as repeated tuples in order
-// - maxArgs of 0 means unlimited
+// parseQueryArg splits one "&"-separated part of a query string. It reports
+// false for a part whose decoded key is empty, which nginx drops.
+func parseQueryArg(part string) (queryArg, bool) {
+	key, value, hasValue := strings.Cut(part, "=")
+	key = unescapeURI(key)
+	if key == "" {
+		return queryArg{}, false
+	}
+	if !hasValue {
+		return queryArg{key: key, isBoolean: true}, true
+	}
+	return queryArg{key: key, value: unescapeURI(value)}, true
+}
+
+// parseQueryString parses a query string the way ngx.decode_args and
+// ngx.req.get_post_args do. The limit counts every "&"-terminated part, even
+// the ones that are dropped for an empty key, and reports truncation as soon
+// as the count is reached, whether or not anything follows. maxArgs of 0
+// means unlimited.
 func parseQueryString(rawQuery string, maxArgs int) ([]queryArg, bool) {
 	result := make([]queryArg, 0)
-	truncated := false
+	count := 0
 
-	if rawQuery == "" {
-		return result, false
-	}
-
-	for part := range strings.SplitSeq(rawQuery, "&") {
-		if part == "" {
-			continue
+	for rest := rawQuery; rest != ""; {
+		part, after, terminated := strings.Cut(rest, "&")
+		if arg, ok := parseQueryArg(part); ok {
+			result = append(result, arg)
 		}
-
-		var key, value string
-		var isBoolean bool
-
-		if before, after, ok := strings.Cut(part, "="); ok {
-			// Has "=" sign: key=value or key=
-			key = before
-			value = after
-			isBoolean = false
-		} else {
-			// No "=" sign: boolean arg
-			key = part
-			isBoolean = true
-		}
-
-		// URL-decode key and value
-		if decodedKey, err := url.QueryUnescape(key); err == nil {
-			key = decodedKey
-		}
-		if !isBoolean {
-			if decodedValue, err := url.QueryUnescape(value); err == nil {
-				value = decodedValue
-			}
-		}
-
-		if maxArgs > 0 && len(result) >= maxArgs {
-			truncated = true
+		if !terminated {
 			break
 		}
+		count++
+		if maxArgs > 0 && count == maxArgs {
+			return result, true
+		}
+		rest = after
+	}
 
-		result = append(result, queryArg{key: key, value: value, isBoolean: isBoolean})
+	return result, false
+}
+
+// parseURIArgs parses a query string the way ngx.req.get_uri_args does, which
+// applies its limit differently from parseQueryString: truncation is decided
+// up front from the number of "&" separators, and only args that are kept
+// count toward the limit.
+func parseURIArgs(rawQuery string, maxArgs int) ([]queryArg, bool) {
+	result := make([]queryArg, 0)
+	truncated := maxArgs > 0 && strings.Count(rawQuery, "&")+1 > maxArgs
+
+	for part := range strings.SplitSeq(rawQuery, "&") {
+		if maxArgs > 0 && len(result) == maxArgs {
+			break
+		}
+		if arg, ok := parseQueryArg(part); ok {
+			result = append(result, arg)
+		}
 	}
 
 	return result, truncated

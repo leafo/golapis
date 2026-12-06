@@ -2848,7 +2848,7 @@ func golapis_req_get_uri_args(L *C.lua_State) C.int {
 		return 1
 	}
 
-	queryArgs, truncated := parseQueryString(thread.request.Request.URL.RawQuery, maxArgs)
+	queryArgs, truncated := parseURIArgs(thread.request.Request.URL.RawQuery, maxArgs)
 
 	pushQueryArgsToLuaTable(L, queryArgs)
 

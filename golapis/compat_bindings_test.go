@@ -309,3 +309,20 @@ POST
 func TestGetMethodOutsideRequest(t *testing.T) {
 	expectOut(t, runCompat(t, `golapis.say(golapis.req.get_method())`), "nil\n")
 }
+
+// OpenResty fails these with a PCRE bad-offset error because it steps one byte
+// past an empty match; golapis steps a whole character instead.
+func TestReSplitEmptyMatchUTF8(t *testing.T) {
+	out := runRe(t, `
+		local split = require("ngx.re").split
+		local function show(...)
+			local res = split(...)
+			say("[" .. table.concat(res, "][") .. "]")
+		end
+		show("héllo", "", "u")
+		show("a😀b€c", "", "jou")
+		show("héllo", "", "u", nil, 3)
+		show("héllo", "")
+	`)
+	expectOut(t, out, "[h][é][l][l][o]\n[a][😀][b][€][c]\n[h][é][llo]\n[h][\xC3][\xA9][l][l][o]\n")
+}

@@ -43,7 +43,7 @@ end
 do
   local re = golapis.re
   local exec, exec_all = re._exec, re._exec_all
-  local sub, find = string.sub, string.find
+  local sub, find, byte = string.sub, string.find, string.byte
   local type, tostring, pairs, ipairs, error = type, tostring, pairs, ipairs, error
   local tconcat = table.concat
 
@@ -322,7 +322,15 @@ do
       return nil
     end
     local from, to = offs[1], offs[2]
-    ctx.pos = from == to and to + 1 or to
+    if from ~= to then
+      ctx.pos = to
+    elseif type(opts) == "string" and find(opts, "u", 1, true) then
+      -- stepping one byte would resume the search inside a character
+      local lead = byte(subj, to + 1) or 0
+      ctx.pos = to + (lead >= 0xF0 and 4 or lead >= 0xE0 and 3 or lead >= 0xC0 and 2 or 1)
+    else
+      ctx.pos = to + 1
+    end
     if ngroups > 0 and offs[3] >= 0 then
       return from + 1, to + 1, sub(subj, offs[3] + 1, offs[4])
     end

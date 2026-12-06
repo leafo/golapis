@@ -110,6 +110,23 @@ func TestParseQueryString(t *testing.T) {
 			},
 		},
 		{
+			name:  "malformed escapes kept literally",
+			input: "a=100%+x%20y&b=%zz&c=%4&%=1",
+			expected: []queryArg{
+				{key: "a", value: "100% x y"},
+				{key: "b", value: "%zz"},
+				{key: "c", value: "%4"},
+				{key: "%", value: "1"},
+			},
+		},
+		{
+			name:  "empty keys dropped",
+			input: "=x&a=1&=",
+			expected: []queryArg{
+				{key: "a", value: "1"},
+			},
+		},
+		{
 			name:  "plus decoded as space",
 			input: "msg=hello+world",
 			expected: []queryArg{
@@ -356,5 +373,52 @@ func TestUnescapeURI(t *testing.T) {
 				t.Errorf("unescapeURI(%q) = %q, want %q", tt.input, result, tt.expected)
 			}
 		})
+	}
+}
+
+// Expected values are what OpenResty 1.31.9.1 returns: decode_args and
+// get_post_args count dropped parts toward the limit, get_uri_args does not.
+func TestQueryArgLimits(t *testing.T) {
+	keys := func(args []queryArg) string {
+		out := ""
+		for _, arg := range args {
+			out += arg.key
+		}
+		return out
+	}
+
+	tests := []struct {
+		input        string
+		max          int
+		keys         string
+		truncated    bool
+		uriKeys      string
+		uriTruncated bool
+	}{
+		{"a=1&b=2&c=3", 2, "ab", true, "ab", true},
+		{"a=1&b=2", 2, "ab", false, "ab", false},
+		{"a=1&b=2&", 2, "ab", true, "ab", true},
+		{"a=1&", 1, "a", true, "a", true},
+		{"a=1", 1, "a", false, "a", false},
+		{"&&a=1&b=2", 2, "", true, "ab", true},
+		{"=x&a=1&b=2", 2, "a", true, "ab", true},
+		{"=x&=y&a=1", 3, "a", false, "a", false},
+		{"&&&a=1", 3, "", true, "a", true},
+		{"a&b&c", 1, "a", true, "a", true},
+		{"a=1&b=2&c=3", 0, "abc", false, "abc", false},
+	}
+
+	for _, tt := range tests {
+		args, truncated := parseQueryString(tt.input, tt.max)
+		if keys(args) != tt.keys || truncated != tt.truncated {
+			t.Errorf("parseQueryString(%q, %d) = %q, %v; want %q, %v",
+				tt.input, tt.max, keys(args), truncated, tt.keys, tt.truncated)
+		}
+
+		args, truncated = parseURIArgs(tt.input, tt.max)
+		if keys(args) != tt.uriKeys || truncated != tt.uriTruncated {
+			t.Errorf("parseURIArgs(%q, %d) = %q, %v; want %q, %v",
+				tt.input, tt.max, keys(args), truncated, tt.uriKeys, tt.uriTruncated)
+		}
 	}
 }
