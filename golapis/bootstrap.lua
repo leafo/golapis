@@ -309,8 +309,152 @@ do
     return s, n
   end
 
+  -- The split of lua-resty-core's ngx.re module: a separator with a capture
+  -- group puts the capture into the result, empty matches split between
+  -- characters, and trailing empty fields are dropped unless max is given.
+  local function split_next(subj, regex, opts, ctx)
+    local offs, ngroups, names = exec(subj, regex, opts, ctx.pos > 0 and ctx.pos or 0, "split")
+    if not offs then
+      if offs == nil then
+        if names == true then usage_error(ngroups, 4) end
+        return nil, nil, nil, ngroups
+      end
+      return nil
+    end
+    local from, to = offs[1], offs[2]
+    ctx.pos = from == to and to + 1 or to
+    if ngroups > 0 and offs[3] >= 0 then
+      return from + 1, to + 1, sub(subj, offs[3] + 1, offs[4])
+    end
+    return from + 1, to + 1
+  end
+
+  local function split(subj, regex, opts, ctx, max, res)
+    subj = tostring(subj)
+    if not ctx then
+      ctx = { pos = 1 }
+    elseif not ctx.pos then
+      ctx.pos = 1
+    end
+    max = max or 0
+    if not res then
+      res = {}
+    elseif type(res) ~= "table" then
+      error("res is not a table", 2)
+    end
+
+    local len = #subj
+    if ctx.pos > len then
+      res[1] = nil
+      return res
+    end
+
+    local sub_idx, res_idx, count = ctx.pos, 0, 1
+    local last_empty_match
+    ctx.pos = sub_idx - 1 -- the primitives count from 0
+
+    while max <= 0 or count < max do
+      local from, to, capture, err = split_next(subj, regex, opts, ctx)
+      if err then return nil, err end
+      if not from then break end
+
+      if last_empty_match then sub_idx = last_empty_match end
+      if from == to then last_empty_match = from end
+
+      if from > sub_idx or not last_empty_match then
+        count = count + 1
+        res_idx = res_idx + 1
+        res[res_idx] = sub(subj, sub_idx, from - 1)
+        if capture then
+          res_idx = res_idx + 1
+          res[res_idx] = capture
+        end
+        sub_idx = to
+        if sub_idx > len then break end
+      end
+    end
+
+    if max <= 0 and sub_idx > len then
+      for i = res_idx, 1, -1 do
+        if res[i] ~= "" then
+          res_idx = i
+          break
+        end
+        res[i] = nil
+      end
+    else
+      res_idx = res_idx + 1
+      res[res_idx] = sub(subj, sub_idx)
+    end
+
+    res[res_idx + 1] = nil
+    return res
+  end
+
+  -- OpenResty's ngx.re module is separate from the ngx.re table and holds
+  -- only split and opt; the fallback keeps require("ngx.re").match working
+  -- for code written against earlier golapis versions.
   package.preload["ngx.re"] = function()
-    return re
+    return setmetatable({
+      split = split,
+      opt = function(option)
+        if option ~= "jit_stack_size" then
+          error("unrecognized option name", 2)
+        end
+      end,
+    }, { __index = re })
+  end
+end
+
+do
+  local type, tostring, pairs, error = type, tostring, pairs, error
+  local escape_uri = golapis.escape_uri
+
+  local sql_escapes = {
+    ["\0"] = "\\0", ["\b"] = "\\b", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t",
+    ["\26"] = "\\Z", ["\\"] = "\\\\", ["'"] = "\\'", ['"'] = '\\"',
+  }
+
+  function golapis.quote_sql_str(str)
+    if type(str) ~= "string" and type(str) ~= "number" then
+      error("bad argument #1 to 'quote_sql_str' (string expected, got " .. type(str) .. ")", 2)
+    end
+    return "'" .. tostring(str):gsub("[%z\b\n\r\t\26\\'\"]", sql_escapes) .. "'"
+  end
+
+  local function arg_value(out, key, value)
+    local t = type(value)
+    if t == "string" or t == "number" then
+      out[#out + 1] = key .. "=" .. escape_uri(tostring(value))
+    elseif t == "boolean" then
+      if value then out[#out + 1] = key end
+    else
+      error("attempt to use " .. t .. " as query arg value", 3)
+    end
+  end
+
+  function golapis.encode_args(args)
+    if type(args) ~= "table" then
+      error("bad argument #1 to 'encode_args' (table expected, got " .. type(args) .. ")", 2)
+    end
+    local out = {}
+    for key, value in pairs(args) do
+      if type(key) ~= "string" then
+        error("attempt to use a non-string key in the user-specified query args", 2)
+      end
+      key = escape_uri(key)
+      if type(value) == "table" then
+        for _, item in pairs(value) do
+          if type(item) == "table" then
+            error("attempt to use table as query arg value", 2)
+          end
+          arg_value(out, key, item)
+        end
+      else
+        arg_value(out, key, value)
+      end
+    end
+    return table.concat(out, "&")
   end
 end
 

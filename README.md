@@ -303,9 +303,17 @@ The `golapis` global table provides an ngx-compatible API. Functions use the sam
 | `golapis.sleep(seconds)` | Async sleep, yields coroutine |
 | `golapis.now()` | Returns current Unix timestamp with microsecond precision |
 | `golapis.update_time()` | No-op for ngx API compatibility |
+| `golapis.localtime()` | Current local time as `yyyy-mm-dd hh:mm:ss` |
+| `golapis.utctime()` | Current UTC time as `yyyy-mm-dd hh:mm:ss` |
+| `golapis.http_time(sec)` | Format a timestamp for HTTP headers |
+| `golapis.cookie_time(sec)` | Format a timestamp for cookie expiry |
+| `golapis.parse_http_time(str)` | Parse an HTTP date to a timestamp, or nil |
 | `golapis.req.start_time()` | Returns timestamp when request was created |
 | `golapis.escape_uri(str[, type])` | Escape URI string (type 0 or 2) |
 | `golapis.unescape_uri(str)` | Unescape URI string |
+| `golapis.encode_args(table)` | Encode a table as a query string |
+| `golapis.decode_args(str[, max])` | Parse a query string into a table |
+| `golapis.quote_sql_str(str)` | Quote a string as a MySQL literal |
 | `golapis.encode_base64(str[, no_padding])` | Encode string to base64 |
 | `golapis.decode_base64(str)` | Decode base64 string (strict) |
 | `golapis.decode_base64mime(str)` | Decode base64 MIME (ignores whitespace) |
@@ -314,6 +322,7 @@ The `golapis` global table provides an ngx-compatible API. Functions use the sam
 | `golapis.sha1_bin(str)` | Returns binary SHA-1 digest |
 | `golapis.hmac_sha1(key, str)` | Returns binary HMAC-SHA1 digest |
 | `golapis.req.get_uri_args([max])` | Parse query string parameters |
+| `golapis.req.get_method()` | Request method name |
 | `golapis.req.read_body()` | Read and cache request body |
 | `golapis.req.get_body_data([max_bytes])` | Get raw request body as string |
 | `golapis.req.get_post_args([max])` | Parse POST body as form-urlencoded |
@@ -340,12 +349,17 @@ The `golapis` global table provides an ngx-compatible API. Functions use the sam
 |----------|-------------|
 | `request_method` | HTTP method (GET, POST, etc.) |
 | `request_uri` | Full request URI including query string |
+| `uri`, `document_uri` | Decoded request path without the query string |
 | `request_body` | Request body (nil if `read_body()` not called) |
 | `scheme` | "http" or "https" |
 | `host` | Hostname without port |
 | `server_port` | Server port number |
 | `remote_addr` | Client IP address |
-| `args` | Query string (nil if empty) |
+| `args`, `query_string` | Query string (nil if empty) |
+| `is_args` | "?" if there is a query string, otherwise "" |
+| `content_type` | Content-Type request header |
+| `content_length` | Content-Length request header |
+| `server_protocol` | Request protocol, e.g. "HTTP/1.1" |
 | `http_*` | Any HTTP header (e.g., `http_user_agent`, `http_host`) |
 
 ### Example Lua Script

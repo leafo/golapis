@@ -27,6 +27,13 @@ extern int golapis_header_index(lua_State *L);
 extern int golapis_header_newindex(lua_State *L);
 extern int golapis_now(lua_State *L);
 extern int golapis_today(lua_State *L);
+extern int golapis_localtime(lua_State *L);
+extern int golapis_utctime(lua_State *L);
+extern int golapis_http_time(lua_State *L);
+extern int golapis_cookie_time(lua_State *L);
+extern int golapis_parse_http_time(lua_State *L);
+extern int golapis_decode_args(lua_State *L);
+extern int golapis_req_get_method(lua_State *L);
 extern int golapis_time(lua_State *L);
 extern int golapis_req_start_time(lua_State *L);
 extern int golapis_req_http_version(lua_State *L);
@@ -274,6 +281,53 @@ static int c_now_wrapper(lua_State *L) {
 
 static int c_today_wrapper(lua_State *L) {
     return golapis_today(L);
+}
+
+static int c_localtime_wrapper(lua_State *L) {
+    return golapis_localtime(L);
+}
+
+static int c_utctime_wrapper(lua_State *L) {
+    return golapis_utctime(L);
+}
+
+// Years 1 to 9999, which is what the date formats can represent; NaN fails
+// both comparisons.
+static void check_timestamp(lua_State *L) {
+    lua_Number n = luaL_checknumber(L, 1);
+    luaL_argcheck(L, n >= -62135596800.0 && n <= 253402300799.0, 1,
+                  "timestamp out of range");
+}
+
+static int c_http_time_wrapper(lua_State *L) {
+    check_timestamp(L);
+    return golapis_http_time(L);
+}
+
+static int c_cookie_time_wrapper(lua_State *L) {
+    check_timestamp(L);
+    return golapis_cookie_time(L);
+}
+
+static int c_parse_http_time_wrapper(lua_State *L) {
+    luaL_checkstring(L, 1);
+    return golapis_parse_http_time(L);
+}
+
+static int c_decode_args_wrapper(lua_State *L) {
+    int n = lua_gettop(L);
+    if (n != 1 && n != 2) {
+        return luaL_error(L, "expecting 1 or 2 arguments but seen %d", n);
+    }
+    luaL_checkstring(L, 1);
+    if (n == 2) {
+        luaL_checkint(L, 2);
+    }
+    return golapis_decode_args(L);
+}
+
+static int c_req_get_method_wrapper(lua_State *L) {
+    return golapis_req_get_method(L);
 }
 
 static int c_time_wrapper(lua_State *L) {
@@ -876,6 +930,24 @@ static int setup_golapis_global(lua_State *L) {
     lua_pushcfunction(L, c_today_wrapper);
     lua_setfield(L, -2, "today");
 
+    lua_pushcfunction(L, c_localtime_wrapper);
+    lua_setfield(L, -2, "localtime");
+
+    lua_pushcfunction(L, c_utctime_wrapper);
+    lua_setfield(L, -2, "utctime");
+
+    lua_pushcfunction(L, c_http_time_wrapper);
+    lua_setfield(L, -2, "http_time");
+
+    lua_pushcfunction(L, c_cookie_time_wrapper);
+    lua_setfield(L, -2, "cookie_time");
+
+    lua_pushcfunction(L, c_parse_http_time_wrapper);
+    lua_setfield(L, -2, "parse_http_time");
+
+    lua_pushcfunction(L, c_decode_args_wrapper);
+    lua_setfield(L, -2, "decode_args");
+
     lua_pushcfunction(L, c_time_wrapper);
     lua_setfield(L, -2, "time");
 
@@ -1011,6 +1083,8 @@ static int setup_golapis_global(lua_State *L) {
     lua_newtable(L);
     lua_pushcfunction(L, c_req_get_uri_args_wrapper);
     lua_setfield(L, -2, "get_uri_args");
+    lua_pushcfunction(L, c_req_get_method_wrapper);
+    lua_setfield(L, -2, "get_method");
     lua_pushcfunction(L, c_req_get_headers_wrapper);
     lua_setfield(L, -2, "get_headers");
     lua_pushcfunction(L, c_req_read_body_wrapper);
@@ -3302,6 +3376,33 @@ func resolveVar(req *GolapisRequest, key string) *string {
 	case "request_uri":
 		result = httpReq.URL.RequestURI()
 
+	case "uri", "document_uri":
+		result = httpReq.URL.Path
+
+	case "is_args":
+		if httpReq.URL.RawQuery != "" {
+			result = "?"
+		}
+
+	case "server_protocol":
+		result = httpReq.Proto
+
+	case "content_type":
+		result = httpReq.Header.Get("Content-Type")
+		if result == "" {
+			return nil
+		}
+
+	case "content_length":
+		result = httpReq.Header.Get("Content-Length")
+		if result == "" {
+			// A request built in-process may carry the length without the header
+			if httpReq.ContentLength <= 0 {
+				return nil
+			}
+			result = strconv.FormatInt(httpReq.ContentLength, 10)
+		}
+
 	case "request_body":
 		if !req.BodyWasRead() {
 			return nil
@@ -3351,7 +3452,7 @@ func resolveVar(req *GolapisRequest, key string) *string {
 			result = host
 		}
 
-	case "args":
+	case "args", "query_string":
 		if httpReq.URL.RawQuery == "" {
 			return nil
 		}
