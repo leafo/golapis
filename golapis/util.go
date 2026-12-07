@@ -185,3 +185,64 @@ func parseURIArgs(rawQuery string, maxArgs int) ([]queryArg, bool) {
 
 	return result, truncated
 }
+
+// normalizeURIPath applies nginx's $uri normalization to a decoded path:
+// runs of slashes are merged and "." and ".." segments are resolved. nginx
+// answers 400 when ".." climbs above the root; here it stops at the root.
+func normalizeURIPath(p string) string {
+	if !strings.HasPrefix(p, "/") || !strings.Contains(p, "//") && !strings.Contains(p, "/.") {
+		return p
+	}
+
+	const (
+		usual = iota
+		slash
+		dot
+		dotDot
+	)
+
+	out := make([]byte, 0, len(p))
+	// drops a trailing "/.." along with the segment before it
+	parent := func() {
+		end := max(len(out)-4, 0)
+		for end > 0 && out[end] != '/' {
+			end--
+		}
+		out = out[:end+1]
+	}
+
+	state := usual
+	for i := 0; i < len(p); i++ {
+		c := p[i]
+		switch {
+		case c == '/' && state == usual:
+			out = append(out, c)
+			state = slash
+		case c == '/' && state == slash:
+		case c == '/' && state == dot:
+			out = out[:len(out)-1]
+			state = slash
+		case c == '/' && state == dotDot:
+			parent()
+			state = slash
+		case c == '.' && state == slash:
+			out = append(out, c)
+			state = dot
+		case c == '.' && state == dot:
+			out = append(out, c)
+			state = dotDot
+		default:
+			out = append(out, c)
+			state = usual
+		}
+	}
+
+	switch state {
+	case dot:
+		out = out[:len(out)-1]
+	case dotDot:
+		parent()
+	}
+
+	return string(out)
+}

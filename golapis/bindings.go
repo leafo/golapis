@@ -3377,7 +3377,7 @@ func resolveVar(req *GolapisRequest, key string) *string {
 		result = httpReq.URL.RequestURI()
 
 	case "uri", "document_uri":
-		result = httpReq.URL.Path
+		result = normalizeURIPath(httpReq.URL.Path)
 
 	case "is_args":
 		if httpReq.URL.RawQuery != "" {

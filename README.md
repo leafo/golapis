@@ -349,7 +349,7 @@ The `golapis` global table provides an ngx-compatible API. Functions use the sam
 |----------|-------------|
 | `request_method` | HTTP method (GET, POST, etc.) |
 | `request_uri` | Full request URI including query string |
-| `uri`, `document_uri` | Decoded request path without the query string |
+| `uri`, `document_uri` | Decoded request path without the query string, normalized as nginx does: repeated slashes merged, `.` and `..` segments resolved. A `..` above the root stops at the root, where nginx answers 400 |
 | `request_body` | Request body (nil if `read_body()` not called) |
 | `scheme` | "http" or "https" |
 | `host` | Hostname without port |

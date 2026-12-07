@@ -422,3 +422,54 @@ func TestQueryArgLimits(t *testing.T) {
 		}
 	}
 }
+
+// Inputs are decoded paths. Expected values up to "/a/b/...." are $uri from
+// nginx 1.31.9 for the same path; nginx rejects the rest with a 400.
+func TestNormalizeURIPath(t *testing.T) {
+	tests := [][2]string{
+		{"/", "/"},
+		{"//", "/"},
+		{"///a", "/a"},
+		{"/a//b///c", "/a/b/c"},
+		{"/a/./b", "/a/b"},
+		{"/a/../b", "/b"},
+		{"/a/b/..", "/a/"},
+		{"/a/b/../", "/a/"},
+		{"/a/b/.", "/a/b/"},
+		{"/a/b/./", "/a/b/"},
+		{"/a/..", "/"},
+		{"/.", "/"},
+		{"/./", "/"},
+		{"/.a", "/.a"},
+		{"/..a", "/..a"},
+		{"/a./b", "/a./b"},
+		{"/a../b", "/a../b"},
+		{"/a/.../b", "/a/.../b"},
+		{"/a/..b/c", "/a/..b/c"},
+		{"/a/b..", "/a/b.."},
+		{"/a/.b/..", "/a/"},
+		{"//admin/../secret", "/secret"},
+		{"/a b/./c", "/a b/c"},
+		{"/a/..;/b", "/a/..;/b"},
+		{"/a/b/c/../../d", "/a/d"},
+		{"/a/?/../b", "/a/b"},
+		{"/a/..?", "/a/..?"},
+		{"/a/.#/b", "/a/.#/b"},
+		{"/a/%/./b", "/a/%/b"},
+		{"/a/b//", "/a/b/"},
+		{"/a/.//b", "/a/b"},
+		{"/a/..//b", "/b"},
+		{"/a/b/....", "/a/b/...."},
+		{"*", "*"},
+		{"", ""},
+		{"/..", "/"},
+		{"/../a", "/a"},
+		{"/a/b/../../../d", "/d"},
+	}
+
+	for _, tt := range tests {
+		if got := normalizeURIPath(tt[0]); got != tt[1] {
+			t.Errorf("normalizeURIPath(%q) = %q, want %q", tt[0], got, tt[1])
+		}
+	}
+}

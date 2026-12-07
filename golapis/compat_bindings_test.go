@@ -306,6 +306,18 @@ POST
 	expectOut(t, w.Body.String(), "/test|nil||nil|nil\n")
 }
 
+// Encoded dots and slashes get past the server's redirect of unclean paths
+func TestURIVariableIsNormalized(t *testing.T) {
+	r := httptest.NewRequest("GET", "/admin%2f%2e%2e/secret/%2e/x", nil)
+	w, _, err := runLuaWithHTTPRequest(t, r, `
+		golapis.say(golapis.var.uri, "|", golapis.var.document_uri, "|", golapis.var.request_uri)
+	`)
+	if err != nil {
+		t.Fatalf("Lua error: %v", err)
+	}
+	expectOut(t, w.Body.String(), "/secret/x|/secret/x|/admin%2f%2e%2e/secret/%2e/x\n")
+}
+
 func TestGetMethodOutsideRequest(t *testing.T) {
 	expectOut(t, runCompat(t, `golapis.say(golapis.req.get_method())`), "nil\n")
 }
