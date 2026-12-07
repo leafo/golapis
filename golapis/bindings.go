@@ -1544,7 +1544,7 @@ func golapis_location_capture(L *C.lua_State, yieldable C.int) C.int {
 		return 2
 	}
 
-	uri := C.GoString(C.lua_tostring_wrapper(L, 1))
+	uri := string(luaStringBytes(L, 1))
 
 	thread := getLuaThreadFromRegistry(L)
 	if thread == nil {
@@ -1560,6 +1560,13 @@ func golapis_location_capture(L *C.lua_State, yieldable C.int) C.int {
 	}
 
 	// Create synthetic HTTP request for the subrequest
+	// Checked before parsing too: url.Parse rejects a raw NUL with its own error
+	rawPath, _, _ := strings.Cut(uri, "?")
+	if rawPath == "" || unsafeURIPath(rawPath) {
+		pushGoString(L, "unsafe uri in argument #1: "+uri)
+		return C.GOLAPIS_RAISE
+	}
+
 	parse := url.Parse
 	if strings.HasPrefix(uri, "/") {
 		// url.Parse would read a leading "//segment" as a host
@@ -1571,8 +1578,7 @@ func golapis_location_capture(L *C.lua_State, yieldable C.int) C.int {
 		pushGoString(L, fmt.Sprintf("location.capture: invalid URI: %s", err))
 		return 2
 	}
-	rawPath, _, _ := strings.Cut(uri, "?")
-	if rawPath == "" || unsafeURIPath(rawPath) || unsafeURIPath(parsedURL.Path) {
+	if unsafeURIPath(parsedURL.Path) {
 		pushGoString(L, "unsafe uri in argument #1: "+uri)
 		return C.GOLAPIS_RAISE
 	}
@@ -2853,6 +2859,9 @@ func golapis_req_get_uri_args(L *C.lua_State) C.int {
 	maxArgs := 100
 	if C.lua_gettop(L) >= 1 && C.lua_isnumber(L, 1) != 0 {
 		maxArgs = int(C.lua_tonumber(L, 1))
+		if maxArgs < 0 {
+			maxArgs = 100
+		}
 	}
 
 	// Get current thread's HTTP request

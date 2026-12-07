@@ -406,7 +406,7 @@ func TestLocationCaptureUnsafeURI(t *testing.T) {
 		end
 		for _, uri in ipairs{
 			"/x/../static/app.js", "/static/../inner", "/../inner", "/inner/..",
-			"/x/%2e%2e/static/app.js", "/a%2f..%2fb", "/inner/%2e%2e?x", "/in%00ner",
+			"/x/%2e%2e/static/app.js", "/a%2f..%2fb", "/inner/%2e%2e?x", "/in%00ner", "/inner\0/../x",
 			"..", "../inner", "", "?x=1",
 			"/static//app.js", "//static/app.js", "/static/./app.js", "/a//inner/./b", "/inner?p=/../x",
 			"/inner/...", "/inner/..a",
@@ -434,6 +434,7 @@ func TestLocationCaptureUnsafeURI(t *testing.T) {
 /a%2f..%2fb -> unsafe uri in argument #1: /a%2f..%2fb
 /inner/%2e%2e?x -> unsafe uri in argument #1: /inner/%2e%2e?x
 /in%00ner -> unsafe uri in argument #1: /in%00ner
+/inner<NUL>/../x -> unsafe uri in argument #1: /inner
 .. -> unsafe uri in argument #1: ..
 ../inner -> unsafe uri in argument #1: ../inner
  -> unsafe uri in argument #1: 

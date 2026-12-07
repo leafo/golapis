@@ -117,6 +117,23 @@ do
     return from + 1, offs[2 * nth + 2]
   end
 
+  -- Where to resume after an empty match ending at byte offset pos: one byte
+  -- on, or one character on in UTF-8 mode, so the next search never starts
+  -- inside a character. nginx steps a byte there too and PCRE rejects it.
+  -- A malformed sequence counts as one byte, as it does in _exec_all.
+  local function after_empty(subj, pos, opts)
+    if type(opts) == "string" and find(opts, "[uU]") then
+      local lead = byte(subj, pos + 1) or 0
+      local width = lead >= 0xF5 and 1 or lead >= 0xF0 and 4 or lead >= 0xE0 and 3 or lead >= 0xC2 and 2 or 1
+      for i = 2, width do
+        local cont = byte(subj, pos + i)
+        if not cont or cont < 0x80 or cont > 0xBF then return pos + 1 end
+      end
+      return pos + width
+    end
+    return pos + 1
+  end
+
   -- The iterator searches lazily from the end of the previous match, so a
   -- loop that breaks early only pays for what it consumed
   function re.gmatch(subj, regex, opts)
@@ -140,8 +157,7 @@ do
       local s, e = offs[1], offs[2]
       pos = e
       if e == s then
-        -- empty match: step forward so the next search makes progress
-        pos = e + 1
+        pos = after_empty(subj, e, opts)
         if pos > len then done = true end
       end
       return collect(subj, offs, 0, ngroups, names)
@@ -322,15 +338,7 @@ do
       return nil
     end
     local from, to = offs[1], offs[2]
-    if from ~= to then
-      ctx.pos = to
-    elseif type(opts) == "string" and find(opts, "u", 1, true) then
-      -- stepping one byte would resume the search inside a character
-      local lead = byte(subj, to + 1) or 0
-      ctx.pos = to + (lead >= 0xF0 and 4 or lead >= 0xE0 and 3 or lead >= 0xC0 and 2 or 1)
-    else
-      ctx.pos = to + 1
-    end
+    ctx.pos = from == to and after_empty(subj, to, opts) or to
     if ngroups > 0 and offs[3] >= 0 then
       return from + 1, to + 1, sub(subj, offs[3] + 1, offs[4])
     end

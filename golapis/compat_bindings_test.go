@@ -1,6 +1,7 @@
 package golapis
 
 import (
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -337,4 +338,41 @@ func TestReSplitEmptyMatchUTF8(t *testing.T) {
 		show("héllo", "")
 	`)
 	expectOut(t, out, "[h][é][l][l][o]\n[a][😀][b][€][c]\n[h][é][llo]\n[h][\xC3][\xA9][l][l][o]\n")
+}
+
+// As with split, OpenResty fails these with a PCRE bad-offset error
+func TestReGmatchAndGsubEmptyMatchUTF8(t *testing.T) {
+	out := runRe(t, `
+		local function gm(...)
+			local n = 0
+			for m in golapis.re.gmatch(...) do n = n + 1 end
+			return n
+		end
+		say(gm("héllo", "", "u"), " ", gm("héllo", "", "jo"), " ", gm("a😀b", "x*", "U"), " ", gm("é", "", "u"))
+		say(golapis.re.gsub("héllo", "", "-", "u"))
+		say(golapis.re.gsub("a😀b€", "x*", "<$0>", "jou"))
+		say(golapis.re.gsub("hé", "é?", "-", "u"))
+		say(#golapis.re.gsub("é", "", "-"))
+		say(gm("\233ab", "", "u"), " ", (select(2, golapis.re.gsub("\233ab", "", "-", "u"))))
+		say(gm("a\226\130", "", "u"), " ", (select(2, golapis.re.gsub("a\226\130", "", "-", "u"))))
+	`)
+	expectOut(t, out, "6   7   4   2\n-h-é-l-l-o- 6\n<>a<>😀<>b<>€<> 5\n-h-- 3\n5\n4   4\n4   4\n")
+}
+
+func TestGetURIArgsNegativeMaxIsDefault(t *testing.T) {
+	var query strings.Builder
+	for i := 0; i < 150; i++ {
+		fmt.Fprintf(&query, "k%d=1&", i)
+	}
+	r := httptest.NewRequest("GET", "/test?"+query.String(), nil)
+	w, _, err := runLuaWithHTTPRequest(t, r, `
+		local args, err = golapis.req.get_uri_args(-1)
+		local n = 0
+		for _ in pairs(args) do n = n + 1 end
+		golapis.say(n, " ", tostring(err))
+	`)
+	if err != nil {
+		t.Fatalf("Lua error: %v", err)
+	}
+	expectOut(t, w.Body.String(), "100 truncated\n")
 }

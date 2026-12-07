@@ -7,6 +7,7 @@ package golapis
 */
 import "C"
 import (
+	"bytes"
 	"fmt"
 	"regexp"
 	"regexp/syntax"
@@ -54,7 +55,8 @@ var (
 // parseRegexFlags maps nginx's option letters. i, m, s become RE2 inline
 // flags; a anchors the match at the start position. o (compile once), j
 // (JIT), d (DFA), D (dup names), u/U (UTF-8) change nothing here: every
-// pattern is cached, and RE2 is always UTF-8. x (extended syntax) has no
+// pattern is cached, and RE2 is always UTF-8. u/U only matter to callers,
+// which use them to pick the step after an empty match. x (extended syntax) has no
 // RE2 equivalent and is refused.
 func parseRegexFlags(flags string) (prefix string, anchored bool, err error) {
 	var i, m, s bool
@@ -215,9 +217,10 @@ func rebase(m []int, base int) []int {
 }
 
 // execAll collects every match the way nginx's gsub does: search from the
-// end of the previous match, and after an empty match step one byte
-// forward so the search makes progress
-func (c *compiledRegex) execAll(subject []byte) [][]int {
+// end of the previous match, and after an empty match step forward so the
+// search makes progress. The step is one byte, or one character in UTF-8
+// mode, where nginx instead fails with a PCRE bad-offset error.
+func (c *compiledRegex) execAll(subject []byte, utf8Mode bool) [][]int {
 	var matches [][]int
 	pos := 0
 	for pos <= len(subject) {
@@ -228,7 +231,11 @@ func (c *compiledRegex) execAll(subject []byte) [][]int {
 		matches = append(matches, m)
 		pos = m[1]
 		if m[0] == m[1] {
-			pos++
+			step := 1
+			if utf8Mode && pos < len(subject) {
+				_, step = utf8.DecodeRune(subject[pos:])
+			}
+			pos += step
 		}
 	}
 	return matches
@@ -367,7 +374,8 @@ func golapis_re_exec_all(L *C.lua_State) C.int {
 	if rc != 0 {
 		return rc
 	}
-	matches := c.execAll(subject)
+	utf8Mode := C.lua_type(L, 3) == C.LUA_TSTRING && bytes.ContainsAny(luaStringBytes(L, 3), "uU")
+	matches := c.execAll(subject, utf8Mode)
 	pushOffsets(L, matches)
 	C.lua_pushinteger(L, C.lua_Integer(len(matches)))
 	C.lua_pushinteger(L, C.lua_Integer(c.ngroups))
