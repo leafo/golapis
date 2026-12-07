@@ -300,6 +300,7 @@ The `golapis` global table provides an ngx-compatible API. Functions use the sam
 | `golapis.print(...)` | Output without newline |
 | `golapis.log(level, ...)` | Write to error log with nginx log level |
 | `golapis.null` | Null sentinel value |
+| `golapis.redirect(uri[, status])` | End the request with a redirect (302 by default; 301, 303, 307 and 308 allowed) |
 | `golapis.sleep(seconds)` | Async sleep, yields coroutine |
 | `golapis.now()` | Returns current Unix timestamp with microsecond precision |
 | `golapis.update_time()` | No-op for ngx API compatibility |
@@ -327,6 +328,8 @@ The `golapis` global table provides an ngx-compatible API. Functions use the sam
 | `golapis.req.get_body_data([max_bytes])` | Get raw request body as string |
 | `golapis.req.get_post_args([max])` | Parse POST body as form-urlencoded |
 | `golapis.req.get_headers([max], [raw])` | Get request headers as table |
+| `golapis.req.set_header(name, value)` | Set a request header; a table sets several values, nil removes it |
+| `golapis.req.clear_header(name)` | Remove a request header |
 | `golapis.timer.at(delay, cb, ...)` | Schedule callback after delay |
 | `golapis.socket.udp()` | Create UDP cosocket (see below) |
 | `golapis.shared.<name>` | Shared dictionary (see below) |

@@ -6,7 +6,9 @@ package golapis
 import "C"
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -265,4 +267,111 @@ func golapis_req_get_method(L *C.lua_State) C.int {
 	}
 	pushGoString(L, thread.request.Request.Method)
 	return 1
+}
+
+// redirectUnsafeByte finds the first byte nginx refuses in a redirect target:
+// the control characters other than tab.
+func redirectUnsafeByte(uri []byte) (byte, bool) {
+	for _, c := range uri {
+		if c < 0x20 && c != '\t' || c == 0x7f {
+			return c, true
+		}
+	}
+	return 0, false
+}
+
+//export golapis_redirect
+func golapis_redirect(L *C.lua_State, yieldable C.int) C.int {
+	uri := luaStringBytes(L, 1)
+	status := http.StatusFound
+	if C.lua_gettop(L) == 2 {
+		status = int(C.lua_tonumber(L, 2))
+		switch status {
+		case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+			http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		default:
+			pushGoString(L, "only ngx.HTTP_MOVED_TEMPORARILY, ngx.HTTP_MOVED_PERMANENTLY, "+
+				"ngx.HTTP_PERMANENT_REDIRECT, ngx.HTTP_SEE_OTHER, and "+
+				"ngx.HTTP_TEMPORARY_REDIRECT are allowed")
+			return C.GOLAPIS_RAISE
+		}
+	}
+
+	thread := getLuaThreadFromRegistry(L)
+	if thread == nil || thread.request == nil {
+		pushGoString(L, "no request object found")
+		return C.GOLAPIS_RAISE
+	}
+	if thread.request.HeadersSent {
+		pushGoString(L, "attempt to call ngx.redirect after sending out the headers")
+		return C.GOLAPIS_RAISE
+	}
+	if c, unsafe := redirectUnsafeByte(uri); unsafe {
+		var escaped strings.Builder
+		for _, b := range uri {
+			if b < 0x20 || b >= 0x7f || b == '"' || b == '\\' {
+				fmt.Fprintf(&escaped, "\\x%02X", b)
+			} else {
+				escaped.WriteByte(b)
+			}
+		}
+		pushGoString(L, fmt.Sprintf("unsafe byte \"0x%02x\" in redirect uri \"%s\"", c, escaped.String()))
+		return C.GOLAPIS_RAISE
+	}
+	if !checkYieldable(L, yieldable) {
+		return C.GOLAPIS_RAISE
+	}
+
+	thread.request.ResponseHeaders.Set("Location", string(uri))
+	thread.request.ResponseStatus = status
+	thread.exited = true
+	thread.exitCode = status
+	return C.GOLAPIS_PARK
+}
+
+// _set_header(name, value): value is nil to remove the header, a string, or
+// an array of strings; bootstrap.lua does the tostring conversions.
+//
+//export golapis_req_set_header
+func golapis_req_set_header(L *C.lua_State) C.int {
+	thread := getLuaThreadFromRegistry(L)
+	if thread == nil || thread.request == nil {
+		pushGoString(L, "no request found")
+		return C.GOLAPIS_RAISE
+	}
+
+	var values []string
+	switch C.lua_type(L, 2) {
+	case C.LUA_TSTRING:
+		values = []string{string(luaStringBytes(L, 2))}
+	case C.LUA_TTABLE:
+		n := int(C.lua_objlen(L, 2))
+		for i := 1; i <= n; i++ {
+			C.lua_rawgeti(L, 2, C.int(i))
+			values = append(values, string(luaStringBytes(L, -1)))
+			C.lua_pop_wrapper(L, 1)
+		}
+	}
+
+	// nginx removes the header on an empty first value, then appends the rest
+	if len(values) > 0 && values[0] == "" {
+		values = values[1:]
+	}
+
+	req := thread.request.Request
+	name := http.CanonicalHeaderKey(string(luaStringBytes(L, 1)))
+	// net/http keeps Host out of the header map
+	if name == "Host" {
+		req.Host = ""
+		if len(values) > 0 {
+			req.Host = values[len(values)-1]
+		}
+		return 0
+	}
+	if len(values) == 0 {
+		req.Header.Del(name)
+	} else {
+		req.Header[name] = values
+	}
+	return 0
 }

@@ -43,6 +43,8 @@ extern int golapis_flush(lua_State *L);
 extern int golapis_headers_sent_get(lua_State *L);
 extern int golapis_escape_uri(lua_State *L);
 extern int golapis_unescape_uri(lua_State *L);
+extern int golapis_redirect(lua_State *L, int yieldable);
+extern int golapis_req_set_header(lua_State *L);
 extern int golapis_status_get(lua_State *L);
 extern int golapis_status_set(lua_State *L);
 extern int golapis_md5(lua_State *L);
@@ -372,6 +374,26 @@ static int c_decode_base64mime_wrapper(lua_State *L) {
 
 static int c_exit_wrapper(lua_State *L) {
     return finish_parking_call(L, golapis_exit(L, lua_isyieldable(L)));
+}
+
+static int c_redirect_wrapper(lua_State *L) {
+    int n = lua_gettop(L);
+    if (n != 1 && n != 2) {
+        return luaL_error(L, "expecting one or two arguments");
+    }
+    luaL_checkstring(L, 1);
+    if (n == 2) {
+        luaL_checknumber(L, 2);
+    }
+    return finish_parking_call(L, golapis_redirect(L, lua_isyieldable(L)));
+}
+
+static int c_req_set_header_wrapper(lua_State *L) {
+    int result = golapis_req_set_header(L);
+    if (result == GOLAPIS_RAISE) {
+        return luaL_error(L, "%s", lua_tostring(L, -1));
+    }
+    return result;
 }
 
 static int c_coroutine_create_wrapper(lua_State *L) {
@@ -981,6 +1003,8 @@ static int setup_golapis_global(lua_State *L) {
 
     lua_pushcfunction(L, c_exit_wrapper);
     lua_setfield(L, -2, "exit");
+    lua_pushcfunction(L, c_redirect_wrapper);
+    lua_setfield(L, -2, "redirect");
 
     lua_pushcfunction(L, c_escape_uri_wrapper);
     lua_setfield(L, -2, "escape_uri");
@@ -1014,36 +1038,76 @@ static int setup_golapis_global(lua_State *L) {
     lua_setfield(L, -2, "null");
 
     // HTTP status codes (ngx.HTTP_* equivalents)
+    lua_pushinteger(L, 100);
+    lua_setfield(L, -2, "HTTP_CONTINUE");
+    lua_pushinteger(L, 101);
+    lua_setfield(L, -2, "HTTP_SWITCHING_PROTOCOLS");
     lua_pushinteger(L, 200);
     lua_setfield(L, -2, "HTTP_OK");
     lua_pushinteger(L, 201);
     lua_setfield(L, -2, "HTTP_CREATED");
+    lua_pushinteger(L, 202);
+    lua_setfield(L, -2, "HTTP_ACCEPTED");
     lua_pushinteger(L, 204);
     lua_setfield(L, -2, "HTTP_NO_CONTENT");
+    lua_pushinteger(L, 206);
+    lua_setfield(L, -2, "HTTP_PARTIAL_CONTENT");
+    lua_pushinteger(L, 300);
+    lua_setfield(L, -2, "HTTP_SPECIAL_RESPONSE");
     lua_pushinteger(L, 301);
     lua_setfield(L, -2, "HTTP_MOVED_PERMANENTLY");
     lua_pushinteger(L, 302);
     lua_setfield(L, -2, "HTTP_MOVED_TEMPORARILY");
+    lua_pushinteger(L, 303);
+    lua_setfield(L, -2, "HTTP_SEE_OTHER");
     lua_pushinteger(L, 304);
     lua_setfield(L, -2, "HTTP_NOT_MODIFIED");
+    lua_pushinteger(L, 307);
+    lua_setfield(L, -2, "HTTP_TEMPORARY_REDIRECT");
+    lua_pushinteger(L, 308);
+    lua_setfield(L, -2, "HTTP_PERMANENT_REDIRECT");
     lua_pushinteger(L, 400);
     lua_setfield(L, -2, "HTTP_BAD_REQUEST");
     lua_pushinteger(L, 401);
     lua_setfield(L, -2, "HTTP_UNAUTHORIZED");
+    lua_pushinteger(L, 402);
+    lua_setfield(L, -2, "HTTP_PAYMENT_REQUIRED");
     lua_pushinteger(L, 403);
     lua_setfield(L, -2, "HTTP_FORBIDDEN");
     lua_pushinteger(L, 404);
     lua_setfield(L, -2, "HTTP_NOT_FOUND");
     lua_pushinteger(L, 405);
     lua_setfield(L, -2, "HTTP_NOT_ALLOWED");
+    lua_pushinteger(L, 406);
+    lua_setfield(L, -2, "HTTP_NOT_ACCEPTABLE");
+    lua_pushinteger(L, 408);
+    lua_setfield(L, -2, "HTTP_REQUEST_TIMEOUT");
+    lua_pushinteger(L, 409);
+    lua_setfield(L, -2, "HTTP_CONFLICT");
+    lua_pushinteger(L, 410);
+    lua_setfield(L, -2, "HTTP_GONE");
+    lua_pushinteger(L, 426);
+    lua_setfield(L, -2, "HTTP_UPGRADE_REQUIRED");
+    lua_pushinteger(L, 429);
+    lua_setfield(L, -2, "HTTP_TOO_MANY_REQUESTS");
+    lua_pushinteger(L, 444);
+    lua_setfield(L, -2, "HTTP_CLOSE");
+    lua_pushinteger(L, 451);
+    lua_setfield(L, -2, "HTTP_ILLEGAL");
     lua_pushinteger(L, 500);
     lua_setfield(L, -2, "HTTP_INTERNAL_SERVER_ERROR");
+    lua_pushinteger(L, 501);
+    lua_setfield(L, -2, "HTTP_METHOD_NOT_IMPLEMENTED");
     lua_pushinteger(L, 502);
     lua_setfield(L, -2, "HTTP_BAD_GATEWAY");
     lua_pushinteger(L, 503);
     lua_setfield(L, -2, "HTTP_SERVICE_UNAVAILABLE");
     lua_pushinteger(L, 504);
     lua_setfield(L, -2, "HTTP_GATEWAY_TIMEOUT");
+    lua_pushinteger(L, 505);
+    lua_setfield(L, -2, "HTTP_VERSION_NOT_SUPPORTED");
+    lua_pushinteger(L, 507);
+    lua_setfield(L, -2, "HTTP_INSUFFICIENT_STORAGE");
 
     // Special codes (ngx.OK, ngx.ERROR equivalents)
     lua_pushinteger(L, 0);
@@ -1085,6 +1149,8 @@ static int setup_golapis_global(lua_State *L) {
     lua_setfield(L, -2, "get_uri_args");
     lua_pushcfunction(L, c_req_get_method_wrapper);
     lua_setfield(L, -2, "get_method");
+    lua_pushcfunction(L, c_req_set_header_wrapper);
+    lua_setfield(L, -2, "_set_header");
     lua_pushcfunction(L, c_req_get_headers_wrapper);
     lua_setfield(L, -2, "get_headers");
     lua_pushcfunction(L, c_req_read_body_wrapper);
@@ -2890,6 +2956,9 @@ func golapis_req_get_headers(L *C.lua_State) C.int {
 	maxHeaders := 100
 	if C.lua_gettop(L) >= 1 && C.lua_isnumber(L, 1) != 0 {
 		maxHeaders = int(C.lua_tonumber(L, 1))
+		if maxHeaders < 0 {
+			maxHeaders = 100
+		}
 	}
 
 	// Get optional raw argument (default false)

@@ -32,6 +32,32 @@ do
   function worker.pid() return golapis._worker_pid end
 end
 
+do
+  local req = golapis.req
+  local set = req._set_header
+  req._set_header = nil
+
+  function req.set_header(name, value)
+    if name == nil then
+      error("bad 'name' argument: string expected, got nil", 2)
+    end
+    if type(name) ~= "string" then name = tostring(name) end
+    if type(value) == "table" then
+      for i = 1, #value do
+        if type(value[i]) ~= "string" then value[i] = tostring(value[i]) end
+      end
+    elseif value ~= nil and type(value) ~= "string" then
+      value = tostring(value)
+    end
+    set(name, value)
+  end
+
+  function req.clear_header(name)
+    if type(name) ~= "string" then name = tostring(name) end
+    set(name)
+  end
+end
+
 -- Libraries written for OpenResty load the semaphore via require
 package.preload["ngx.semaphore"] = function()
   return golapis.semaphore
@@ -125,9 +151,14 @@ do
     if type(opts) == "string" and find(opts, "[uU]") then
       local lead = byte(subj, pos + 1) or 0
       local width = lead >= 0xF5 and 1 or lead >= 0xF0 and 4 or lead >= 0xE0 and 3 or lead >= 0xC2 and 2 or 1
+      -- the second byte's range rules out overlong forms, surrogates and
+      -- code points past U+10FFFF
+      local lo = lead == 0xE0 and 0xA0 or lead == 0xF0 and 0x90 or 0x80
+      local hi = lead == 0xED and 0x9F or lead == 0xF4 and 0x8F or 0xBF
       for i = 2, width do
         local cont = byte(subj, pos + i)
-        if not cont or cont < 0x80 or cont > 0xBF then return pos + 1 end
+        if not cont or cont < lo or cont > hi then return pos + 1 end
+        lo, hi = 0x80, 0xBF
       end
       return pos + width
     end

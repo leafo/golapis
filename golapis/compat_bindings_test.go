@@ -307,7 +307,6 @@ POST
 	expectOut(t, w.Body.String(), "/test|nil||nil|nil\n")
 }
 
-// A request handed straight to the handler skips the pool's normalization
 func TestURIVariableIsNormalized(t *testing.T) {
 	r := httptest.NewRequest("GET", "/admin%2f%2e%2e/secret/%2e/x", nil)
 	w, _, err := runLuaWithHTTPRequest(t, r, `
@@ -355,6 +354,9 @@ func TestReGmatchAndGsubEmptyMatchUTF8(t *testing.T) {
 		say(#golapis.re.gsub("é", "", "-"))
 		say(gm("\233ab", "", "u"), " ", (select(2, golapis.re.gsub("\233ab", "", "-", "u"))))
 		say(gm("a\226\130", "", "u"), " ", (select(2, golapis.re.gsub("a\226\130", "", "-", "u"))))
+		for _, s in ipairs{"\224\128\128", "\237\160\128", "\240\128\128\128", "\244\144\128\128", "\248\136\128\128"} do
+			assert(gm(s, "", "u") == select(2, golapis.re.gsub(s, "", "-", "u")), s)
+		end
 	`)
 	expectOut(t, out, "6   7   4   2\n-h-é-l-l-o- 6\n<>a<>😀<>b<>€<> 5\n-h-- 3\n5\n4   4\n4   4\n")
 }
@@ -375,4 +377,130 @@ func TestGetURIArgsNegativeMaxIsDefault(t *testing.T) {
 		t.Fatalf("Lua error: %v", err)
 	}
 	expectOut(t, w.Body.String(), "100 truncated\n")
+}
+
+func TestRedirect(t *testing.T) {
+	tests := []struct {
+		code     string
+		status   int
+		location string
+	}{
+		{`golapis.redirect("/target")`, 302, "/target"},
+		{`golapis.redirect("http://example.com/x?a=1", 301)`, 301, "http://example.com/x?a=1"},
+		{`golapis.redirect("/t", golapis.HTTP_SEE_OTHER)`, 303, "/t"},
+		{`golapis.redirect("/t", golapis.HTTP_TEMPORARY_REDIRECT)`, 307, "/t"},
+		{`golapis.redirect("/t", golapis.HTTP_PERMANENT_REDIRECT)`, 308, "/t"},
+		{`golapis.redirect("/a b\tc") golapis.say("not reached")`, 302, "/a b\tc"},
+	}
+	for _, tt := range tests {
+		w, _, err := runLuaWithHTTP(t, tt.code)
+		if err != nil {
+			t.Fatalf("%s: %v", tt.code, err)
+		}
+		if w.Code != tt.status || w.Header().Get("Location") != tt.location || w.Body.Len() != 0 {
+			t.Errorf("%s = %d %q %q, want %d %q", tt.code, w.Code, w.Header().Get("Location"), w.Body.String(), tt.status, tt.location)
+		}
+	}
+}
+
+// Messages are the ones OpenResty 1.31.9.1 raises
+func TestRedirectErrors(t *testing.T) {
+	w, _, err := runLuaWithHTTP(t, `
+		local out = {}
+		local function try(...)
+			local ok, err = pcall(golapis.redirect, ...)
+			out[#out + 1] = tostring(ok) .. " " .. tostring(err):gsub("^.-:%d+: ", "") .. "\n"
+		end
+		try()
+		try("/a", 302, 3)
+		try("/a", 200)
+		try("/a", nil)
+		try({})
+		try("/a\r\nX: y")
+		try("/a\0b")
+		try("/q\"uo\\te\1\200\255end\127")
+		golapis.print(out)
+		out = {}
+		golapis.flush()
+		try("/late")
+		golapis.print(out)
+	`)
+	if err != nil {
+		t.Fatalf("Lua error: %v", err)
+	}
+	if w.Code != 200 || w.Header().Get("Location") != "" {
+		t.Errorf("status %d, Location %q", w.Code, w.Header().Get("Location"))
+	}
+	expectOut(t, w.Body.String(), `false expecting one or two arguments
+false expecting one or two arguments
+false only ngx.HTTP_MOVED_TEMPORARILY, ngx.HTTP_MOVED_PERMANENTLY, ngx.HTTP_PERMANENT_REDIRECT, ngx.HTTP_SEE_OTHER, and ngx.HTTP_TEMPORARY_REDIRECT are allowed
+false bad argument #2 to '?' (number expected, got nil)
+false bad argument #1 to '?' (string expected, got table)
+false unsafe byte "0x0d" in redirect uri "/a\x0D\x0AX: y"
+false unsafe byte "0x00" in redirect uri "/a\x00b"
+false unsafe byte "0x01" in redirect uri "/q\x22uo\x5Cte\x01\xC8\xFFend\x7F"
+false attempt to call ngx.redirect after sending out the headers
+`)
+
+	out := runCompat(t, `golapis.say(select(2, pcall(golapis.redirect, "/a")))`)
+	expectOut(t, out, "no request object found\n")
+}
+
+func TestReqSetAndClearHeader(t *testing.T) {
+	r := httptest.NewRequest("GET", "/test", nil)
+	r.Host = "orig.example"
+	r.Header.Set("X-One", "1")
+	r.Header.Set("X-Two", "2")
+	r.Header.Set("User-Agent", "ua1")
+	w, _, err := runLuaWithHTTPRequest(t, r, `
+		local req = golapis.req
+		local function show(label)
+			local headers = req.get_headers()
+			local keys = {}
+			for k in pairs(headers) do keys[#keys + 1] = k end
+			table.sort(keys)
+			for i, k in ipairs(keys) do
+				local v = headers[k]
+				if type(v) == "table" then v = "{" .. table.concat(v, ",") .. "}" end
+				keys[i] = k .. "=" .. v
+			end
+			golapis.say(label, ": ", table.concat(keys, " "), " | ", tostring(golapis.var.http_x_one), " ", golapis.var.http_host)
+		end
+		show("start")
+		req.set_header("X-One", "changed") show("set")
+		req.set_header("x-multi", {"a", "b", 3}) show("multi")
+		req.set_header("X-Num", 42) req.set_header("X-Bool", true) show("tostring")
+		req.set_header("X-One", nil) req.set_header("X-Multi", {}) show("removed")
+		req.clear_header("X-Two") req.clear_header("x-num") req.clear_header("X-Missing") show("clear")
+		req.set_header("Host", "other.example") req.set_header("User-Agent", "ua2") show("builtin")
+		req.clear_header("User-Agent") req.set_header(5, "five") show("number name")
+		req.set_header("X-Bool", "") req.set_header("X-New", "") show("empty string")
+		req.set_header("X-M", {"", "a", ""}) req.set_header("X-E", {""}) req.set_header("Host", "") show("empty first")
+		golapis.say(select(2, pcall(req.set_header)))
+		golapis.say(tostring(req._set_header))
+	`)
+	if err != nil {
+		t.Fatalf("Lua error: %v", err)
+	}
+	expectOut(t, w.Body.String(), `start: host=orig.example user-agent=ua1 x-one=1 x-two=2 | 1 orig.example
+set: host=orig.example user-agent=ua1 x-one=changed x-two=2 | changed orig.example
+multi: host=orig.example user-agent=ua1 x-multi={a,b,3} x-one=changed x-two=2 | changed orig.example
+tostring: host=orig.example user-agent=ua1 x-bool=true x-multi={a,b,3} x-num=42 x-one=changed x-two=2 | changed orig.example
+removed: host=orig.example user-agent=ua1 x-bool=true x-num=42 x-two=2 | nil orig.example
+clear: host=orig.example user-agent=ua1 x-bool=true | nil orig.example
+builtin: host=other.example user-agent=ua2 x-bool=true | nil other.example
+number name: 5=five host=other.example x-bool=true | nil other.example
+empty string: 5=five host=other.example | nil other.example
+empty first: 5=five x-m={a,} | nil nil
+bad 'name' argument: string expected, got nil
+nil
+`)
+
+	out := runCompat(t, `
+		golapis.say((select(2, pcall(golapis.req.set_header, "X-A", "1")):gsub("^.-:%d+: ", "")))
+		golapis.say((select(2, pcall(golapis.req.clear_header, "X-A")):gsub("^.-:%d+: ", "")))
+		golapis.say(golapis.HTTP_SEE_OTHER, golapis.HTTP_TEMPORARY_REDIRECT, golapis.HTTP_PERMANENT_REDIRECT,
+			golapis.HTTP_TOO_MANY_REQUESTS, golapis.HTTP_CONTINUE, golapis.HTTP_CLOSE, golapis.HTTP_INSUFFICIENT_STORAGE)
+	`)
+	expectOut(t, out, "no request found\nno request found\n303307308429100444507\n")
 }

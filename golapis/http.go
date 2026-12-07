@@ -157,6 +157,12 @@ func serverReadHeaderTimeout(d time.Duration) time.Duration {
 func (gls *GolapisLuaState) HTTPHandler(config *HTTPServerConfig) http.Handler {
 	config = normalizeHTTPServerConfig(config)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Already done for requests that came through a WorkerPool
+		r, ok := normalizeRequestPath(r)
+		if !ok {
+			http.Error(w, "400 Bad Request", http.StatusBadRequest)
+			return
+		}
 		req := NewGolapisRequest(r)
 		req.maxBodySize = config.ClientMaxBodySize
 		wrappedWriter := req.WrapResponseWriter(w)
