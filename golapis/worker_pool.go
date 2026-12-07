@@ -3,6 +3,7 @@ package golapis
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"runtime"
 	"strings"
 	"sync"
@@ -164,8 +165,56 @@ func (p *WorkerPool) Handler() http.Handler {
 			http.Error(w, "server is shutting down", http.StatusServiceUnavailable)
 			return
 		}
+		r, ok := normalizeRequestPath(r)
+		if !ok {
+			http.Error(w, "400 Bad Request", http.StatusBadRequest)
+			return
+		}
 		gls.httpMux.ServeHTTP(w, r)
 	})
+}
+
+// normalizeRequestPath gives routing the path nginx would route on, so that a
+// percent-encoded dot or slash can neither dodge a file route nor reach one
+// it shouldn't, and Lua sees the path that was routed. It reports false for a
+// path nginx rejects.
+func normalizeRequestPath(r *http.Request) (*http.Request, bool) {
+	path, ok := normalizeURIPath(r.URL.Path)
+	if !ok {
+		return nil, false
+	}
+	if path == "" {
+		path = "/" // absolute-form target with no path
+	}
+	if path == r.URL.Path && r.URL.RawPath == "" {
+		return r, true
+	}
+
+	// RawPath goes too: the mux matches on it, and it would keep %2F from
+	// counting as a separator.
+	r2 := new(http.Request)
+	*r2 = *r
+	r2.URL = new(url.URL)
+	*r2.URL = *r.URL
+	r2.URL.Path = path
+	r2.URL.RawPath = ""
+	return r2, true
+}
+
+// originalRequestURI is the path and query as the client sent them, which
+// r.URL no longer holds once normalizeRequestPath has rewritten the path. An
+// absolute-form target carries a scheme and host that nginx leaves out.
+func originalRequestURI(r *http.Request) string {
+	target := r.RequestURI
+	if _, afterScheme, ok := strings.Cut(target, "://"); ok && !strings.HasPrefix(target, "/") {
+		if i := strings.IndexAny(afterScheme, "/?"); i >= 0 {
+			target = afterScheme[i:]
+		}
+	}
+	if strings.HasPrefix(target, "/") {
+		return target
+	}
+	return r.URL.RequestURI()
 }
 
 // BeginShutdown starts the graceful exit on every worker the way an nginx

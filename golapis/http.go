@@ -170,7 +170,7 @@ func (gls *GolapisLuaState) HTTPHandler(config *HTTPServerConfig) http.Handler {
 		})
 		if req.hijackedConn != nil {
 			if result.Error != nil {
-				log.Printf("error after raw socket acquired %s %s: %v", r.Method, r.URL.RequestURI(), result.Error)
+				log.Printf("error after raw socket acquired %s %s: %v", r.Method, originalRequestURI(r), result.Error)
 			}
 			// The request owns the connection now; net/http won't close it
 			// when the handler returns, so close it once the thread is done.
@@ -182,7 +182,7 @@ func (gls *GolapisLuaState) HTTPHandler(config *HTTPServerConfig) http.Handler {
 			if errors.Is(result.Error, ErrStateStopped) {
 				status = http.StatusServiceUnavailable
 			}
-			log.Printf("%d %s %s: %v", status, r.Method, r.URL.RequestURI(), result.Error)
+			log.Printf("%d %s %s: %v", status, r.Method, originalRequestURI(r), result.Error)
 			// Once headers are committed the status can't change; sending
 			// http.Error would just append the message to the response body.
 			if !req.HeadersSent {

@@ -468,8 +468,22 @@ func TestNormalizeURIPath(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		if got := normalizeURIPath(tt[0]); got != tt[1] {
+		if got, _ := normalizeURIPath(tt[0]); got != tt[1] {
 			t.Errorf("normalizeURIPath(%q) = %q, want %q", tt[0], got, tt[1])
+		}
+	}
+
+	for path, want := range map[string]bool{
+		"/a/..":           true,
+		"/a/b/../..":      true,
+		"/..":             false,
+		"/../a":           false,
+		"/a/../..":        false,
+		"/a/b/../../../d": false,
+		"/a/../../b/c":    false,
+	} {
+		if _, ok := normalizeURIPath(path); ok != want {
+			t.Errorf("normalizeURIPath(%q) ok = %v, want %v", path, ok, want)
 		}
 	}
 }

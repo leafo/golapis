@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -338,5 +340,51 @@ func TestWorkerPoolInitErrorCancelsSlowInit(t *testing.T) {
 	}
 	if took := time.Since(start); took > 2*time.Second {
 		t.Errorf("startup failure took %v, slow init was not interrupted", took)
+	}
+}
+
+// Expected routing and values are what nginx 1.31.9 gives for the same
+// requests with a /static/ location in front of a Lua handler.
+func TestRequestPathNormalizedBeforeRouting(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "app.js"), []byte("STATIC"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	config := DefaultHTTPServerConfig()
+	config.Workers = 1
+	config.FileServers = []FileServerMapping{{LocalPath: dir, URLPrefix: "/static/"}}
+	pool, err := NewWorkerPool(CodeEntryPoint{Code: `
+		golapis.print("lua ", golapis.var.uri, " ", golapis.var.request_uri)
+	`}, config)
+	if err != nil {
+		t.Fatalf("NewWorkerPool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+
+	tests := []struct {
+		target string
+		status int
+		body   string
+	}{
+		{"/static/app.js", 200, "STATIC"},
+		{"/x/%2e%2e/static/app.js", 200, "STATIC"},
+		{"/static%2fapp.js", 200, "STATIC"},
+		{"//static/./app.js", 200, "STATIC"},
+		{"/static/%2e%2e/admin", 200, "lua /admin /static/%2e%2e/admin"},
+		{"/static/../admin?x=1", 200, "lua /admin /static/../admin?x=1"},
+		{"/a//b/./c/../d?q=1", 200, "lua /a/b/d /a//b/./c/../d?q=1"},
+		{"/a/b/..", 200, "lua /a/ /a/b/.."},
+		{"http://example.com/a/./b?x=1", 200, "lua /a/b /a/./b?x=1"},
+		{"/%2e%2e/admin", 400, "400 Bad Request\n"},
+		{"/a/b/../../../c", 400, "400 Bad Request\n"},
+	}
+
+	for _, tt := range tests {
+		w := httptest.NewRecorder()
+		pool.Handler().ServeHTTP(w, httptest.NewRequest("GET", tt.target, nil))
+		if w.Code != tt.status || w.Body.String() != tt.body {
+			t.Errorf("GET %s = %d %q, want %d %q", tt.target, w.Code, w.Body.String(), tt.status, tt.body)
+		}
 	}
 }

@@ -306,7 +306,7 @@ POST
 	expectOut(t, w.Body.String(), "/test|nil||nil|nil\n")
 }
 
-// Encoded dots and slashes get past the server's redirect of unclean paths
+// A request handed straight to the handler skips the pool's normalization
 func TestURIVariableIsNormalized(t *testing.T) {
 	r := httptest.NewRequest("GET", "/admin%2f%2e%2e/secret/%2e/x", nil)
 	w, _, err := runLuaWithHTTPRequest(t, r, `

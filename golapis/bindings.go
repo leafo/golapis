@@ -1573,7 +1573,7 @@ func golapis_location_capture(L *C.lua_State, yieldable C.int) C.int {
 	httpReq := &http.Request{
 		Method:     "GET",
 		URL:        parsedURL,
-		RequestURI: uri,
+		RequestURI: parsedURL.RequestURI(),
 		Header:     make(http.Header),
 		Proto:      "HTTP/1.1",
 		ProtoMajor: 1,
@@ -3374,10 +3374,10 @@ func resolveVar(req *GolapisRequest, key string) *string {
 		result = httpReq.Method
 
 	case "request_uri":
-		result = httpReq.URL.RequestURI()
+		result = originalRequestURI(httpReq)
 
 	case "uri", "document_uri":
-		result = normalizeURIPath(httpReq.URL.Path)
+		result, _ = normalizeURIPath(httpReq.URL.Path)
 
 	case "is_args":
 		if httpReq.URL.RawQuery != "" {
