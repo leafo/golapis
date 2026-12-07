@@ -180,7 +180,7 @@ func (p *WorkerPool) Handler() http.Handler {
 // path nginx rejects.
 func normalizeRequestPath(r *http.Request) (*http.Request, bool) {
 	path, ok := normalizeURIPath(r.URL.Path)
-	if !ok {
+	if !ok || strings.Contains(path, "\x00") {
 		return nil, false
 	}
 	if path == "" {
@@ -198,6 +198,9 @@ func normalizeRequestPath(r *http.Request) (*http.Request, bool) {
 	*r2.URL = *r.URL
 	r2.URL.Path = path
 	r2.URL.RawPath = ""
+	if r2.RequestURI == "" {
+		r2.RequestURI = r.URL.RequestURI()
+	}
 	return r2, true
 }
 

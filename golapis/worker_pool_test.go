@@ -377,6 +377,7 @@ func TestRequestPathNormalizedBeforeRouting(t *testing.T) {
 		{"/a/b/..", 200, "lua /a/ /a/b/.."},
 		{"http://example.com/a/./b?x=1", 200, "lua /a/b /a/./b?x=1"},
 		{"/%2e%2e/admin", 400, "400 Bad Request\n"},
+		{"/in%00ner", 400, "400 Bad Request\n"},
 		{"/a/b/../../../c", 400, "400 Bad Request\n"},
 	}
 
@@ -387,4 +388,62 @@ func TestRequestPathNormalizedBeforeRouting(t *testing.T) {
 			t.Errorf("GET %s = %d %q, want %d %q", tt.target, w.Code, w.Body.String(), tt.status, tt.body)
 		}
 	}
+}
+
+// nginx refuses a subrequest URI with a ".." segment instead of resolving it
+func TestLocationCaptureUnsafeURI(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "app.js"), []byte("STATIC"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	config := DefaultHTTPServerConfig()
+	config.Workers = 1
+	config.FileServers = []FileServerMapping{{LocalPath: dir, URLPrefix: "/static/"}}
+	pool, err := NewWorkerPool(CodeEntryPoint{Code: `
+		if golapis.var.uri ~= "/cap" then
+			return golapis.print("lua ", golapis.var.uri)
+		end
+		for _, uri in ipairs{
+			"/x/../static/app.js", "/static/../inner", "/../inner", "/inner/..",
+			"/x/%2e%2e/static/app.js", "/a%2f..%2fb", "/inner/%2e%2e?x", "/in%00ner",
+			"..", "../inner", "", "?x=1",
+			"/static//app.js", "//static/app.js", "/static/./app.js", "/a//inner/./b", "/inner?p=/../x",
+			"/inner/...", "/inner/..a",
+		} do
+			local ok, res = pcall(golapis.location.capture, uri)
+			if ok then
+				golapis.say(uri, " -> ", res.status, " ", res.body)
+			else
+				golapis.say(uri, " -> ", res)
+			end
+		end
+	`}, config)
+	if err != nil {
+		t.Fatalf("NewWorkerPool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+
+	w := httptest.NewRecorder()
+	pool.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/cap", nil))
+	expectOut(t, strings.ReplaceAll(w.Body.String(), "\x00", "<NUL>"), `/x/../static/app.js -> unsafe uri in argument #1: /x/../static/app.js
+/static/../inner -> unsafe uri in argument #1: /static/../inner
+/../inner -> unsafe uri in argument #1: /../inner
+/inner/.. -> unsafe uri in argument #1: /inner/..
+/x/%2e%2e/static/app.js -> unsafe uri in argument #1: /x/%2e%2e/static/app.js
+/a%2f..%2fb -> unsafe uri in argument #1: /a%2f..%2fb
+/inner/%2e%2e?x -> unsafe uri in argument #1: /inner/%2e%2e?x
+/in%00ner -> unsafe uri in argument #1: /in%00ner
+.. -> unsafe uri in argument #1: ..
+../inner -> unsafe uri in argument #1: ../inner
+ -> unsafe uri in argument #1: 
+?x=1 -> unsafe uri in argument #1: ?x=1
+/static//app.js -> 200 STATIC
+//static/app.js -> 200 STATIC
+/static/./app.js -> 200 STATIC
+/a//inner/./b -> 200 lua /a/inner/b
+/inner?p=/../x -> 200 lua /inner
+/inner/... -> 200 lua /inner/...
+/inner/..a -> 200 lua /inner/..a
+`)
 }

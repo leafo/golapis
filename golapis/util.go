@@ -252,3 +252,12 @@ func normalizeURIPath(p string) (string, bool) {
 
 	return string(out), ok
 }
+
+// unsafeURIPath reports whether a path has a ".." segment or a NUL byte, the
+// conditions under which nginx refuses a subrequest URI.
+func unsafeURIPath(p string) bool {
+	if p == ".." || strings.HasPrefix(p, "../") || strings.HasSuffix(p, "/..") {
+		return true
+	}
+	return strings.Contains(p, "/../") || strings.Contains(p, "\x00")
+}

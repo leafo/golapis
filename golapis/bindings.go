@@ -1560,11 +1560,21 @@ func golapis_location_capture(L *C.lua_State, yieldable C.int) C.int {
 	}
 
 	// Create synthetic HTTP request for the subrequest
-	parsedURL, err := url.Parse(uri)
+	parse := url.Parse
+	if strings.HasPrefix(uri, "/") {
+		// url.Parse would read a leading "//segment" as a host
+		parse = url.ParseRequestURI
+	}
+	parsedURL, err := parse(uri)
 	if err != nil {
 		C.lua_pushnil(L)
 		pushGoString(L, fmt.Sprintf("location.capture: invalid URI: %s", err))
 		return 2
+	}
+	rawPath, _, _ := strings.Cut(uri, "?")
+	if rawPath == "" || unsafeURIPath(rawPath) || unsafeURIPath(parsedURL.Path) {
+		pushGoString(L, "unsafe uri in argument #1: "+uri)
+		return C.GOLAPIS_RAISE
 	}
 	if !checkYieldable(L, yieldable) {
 		return C.GOLAPIS_RAISE
@@ -1578,6 +1588,11 @@ func golapis_location_capture(L *C.lua_State, yieldable C.int) C.int {
 		Proto:      "HTTP/1.1",
 		ProtoMajor: 1,
 		ProtoMinor: 1,
+	}
+
+	// The mux would answer a repeated slash or "." segment with a redirect
+	if normalized, ok := normalizeRequestPath(httpReq); ok {
+		httpReq = normalized
 	}
 
 	req := NewGolapisRequest(httpReq)
