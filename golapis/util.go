@@ -261,3 +261,36 @@ func unsafeURIPath(p string) bool {
 	}
 	return strings.Contains(p, "/../") || strings.Contains(p, "\x00")
 }
+
+// rawQueryArg is nginx's $arg_NAME lookup: the first "name=value" pair whose
+// name matches without regard to case, with the value left undecoded. A name
+// with no "=" does not count.
+func rawQueryArg(rawQuery, name string) (string, bool) {
+	for part := range strings.SplitSeq(rawQuery, "&") {
+		if key, value, ok := strings.Cut(part, "="); ok && asciiEqualFold(key, name) {
+			return value, true
+		}
+	}
+	return "", false
+}
+
+// asciiEqualFold compares bytes, folding case for A-Z only. strings.EqualFold
+// would also match Unicode look-alikes such as the Kelvin sign for "k".
+func asciiEqualFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		x, y := a[i], b[i]
+		if 'A' <= x && x <= 'Z' {
+			x += 'a' - 'A'
+		}
+		if 'A' <= y && y <= 'Z' {
+			y += 'a' - 'A'
+		}
+		if x != y {
+			return false
+		}
+	}
+	return true
+}

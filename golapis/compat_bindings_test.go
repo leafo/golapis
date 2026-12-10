@@ -504,3 +504,65 @@ nil
 	`)
 	expectOut(t, out, "no request found\nno request found\n303307308429100444507\n")
 }
+
+func TestTimerEvery(t *testing.T) {
+	out := runCompat(t, `
+		local runs, starts = {}, {}
+		local first_done = false
+		local ok, err = golapis.timer.every("0.02", function(premature, a, b, c, ...)
+			runs[#runs + 1] = table.concat({tostring(premature), tostring(a), tostring(b), tostring(c), select("#", ...)}, ",")
+			-- the next run is scheduled before this one finishes
+			if #runs == 1 then
+				while #runs < 3 do golapis.sleep(0.01) end
+				first_done = true
+			end
+		end, "x", nil, "z")
+		golapis.say(tostring(ok), " ", tostring(err))
+		while not first_done do golapis.sleep(0.01) end
+		golapis.say(runs[1], " ", runs[3])
+		golapis.debug.cancel_timers()
+		local last = #runs + 1
+		while not runs[last] do golapis.sleep(0.01) end
+		golapis.sleep(0.1)
+		golapis.say(#runs == last, " ", runs[last])
+
+		local function try(...)
+			local ok, err, err2 = pcall(golapis.timer.every, ...)
+			golapis.say(tostring(ok), " ", tostring(err):gsub("^.-:%d+: ", ""), " ", tostring(err2))
+		end
+		try(0, function() end)
+		try(0.0001, function() end)
+		try("x", function() end)
+		try(1, "nope")
+		try(1, print)
+		try(1)
+		try()
+		try(-1, function() end)
+	`)
+	expectOut(t, out, `true nil
+false,x,nil,z,0 false,x,nil,z,0
+true true,x,nil,z,0
+false delay cannot be zero nil
+false delay cannot be zero nil
+false bad argument #1 to 'every' (number expected, got string) nil
+false bad argument #2 to 'every' (Lua function expected) nil
+false bad argument #2 to 'every' (Lua function expected) nil
+false bad argument #2 to 'every' (Lua function expected) nil
+false bad argument #1 to 'every' (number expected, got nil) nil
+true nil delay must be >= 0
+`)
+}
+
+// Expected values are what nginx 1.31.9 gives for the same query string
+func TestArgVariables(t *testing.T) {
+	r := httptest.NewRequest("GET", "/test?a=1&a=2&B=x%20y+z&c=&d&e=p=q&a_b=u&xf=no&f=yes&=empty", nil)
+	w, _, err := runLuaWithHTTPRequest(t, r, `
+		for _, k in ipairs{"a", "A", "b", "c", "d", "e", "missing", "a_b", "f", ""} do
+			golapis.say(k, "=[", tostring(golapis.var["arg_" .. k]), "]")
+		end
+	`)
+	if err != nil {
+		t.Fatalf("Lua error: %v", err)
+	}
+	expectOut(t, w.Body.String(), "a=[1]\nA=[1]\nb=[x%20y+z]\nc=[]\nd=[nil]\ne=[p=q]\nmissing=[nil]\na_b=[u]\nf=[yes]\n=[nil]\n")
+}

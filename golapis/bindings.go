@@ -1625,7 +1625,6 @@ func golapis_location_capture(L *C.lua_State, yieldable C.int) C.int {
 		return 2
 	}
 
-	// Create synthetic HTTP request for the subrequest
 	// Checked before parsing too: url.Parse rejects a raw NUL with its own error
 	rawPath, _, _ := strings.Cut(uri, "?")
 	if rawPath == "" || unsafeURIPath(rawPath) {
@@ -3568,6 +3567,12 @@ func resolveVar(req *GolapisRequest, key string) *string {
 				}
 				result = headerValue
 			}
+		} else if len(key) > 4 && strings.HasPrefix(key, "arg_") {
+			value, ok := rawQueryArg(httpReq.URL.RawQuery, key[4:])
+			if !ok {
+				return nil
+			}
+			result = value
 		} else {
 			return nil
 		}

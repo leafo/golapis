@@ -331,6 +331,7 @@ The `golapis` global table provides an ngx-compatible API. Functions use the sam
 | `golapis.req.set_header(name, value)` | Set a request header; a table sets several values, nil removes it |
 | `golapis.req.clear_header(name)` | Remove a request header |
 | `golapis.timer.at(delay, cb, ...)` | Schedule callback after delay |
+| `golapis.timer.every(delay, cb, ...)` | Run callback repeatedly, every `delay` seconds |
 | `golapis.socket.udp()` | Create UDP cosocket (see below) |
 | `golapis.shared.<name>` | Shared dictionary (see below) |
 | `golapis.location.capture(uri)` | Internal subrequest (see below) |
@@ -364,6 +365,7 @@ The `golapis` global table provides an ngx-compatible API. Functions use the sam
 | `content_length` | Content-Length request header |
 | `server_protocol` | Request protocol, e.g. "HTTP/1.1" |
 | `http_*` | Any HTTP header (e.g., `http_user_agent`, `http_host`) |
+| `arg_*` | A query argument by name, undecoded (e.g., `arg_page`) |
 
 ### Example Lua Script
 

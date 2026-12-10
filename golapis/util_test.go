@@ -487,3 +487,23 @@ func TestNormalizeURIPath(t *testing.T) {
 		}
 	}
 }
+
+func TestRawQueryArgFoldsASCIIOnly(t *testing.T) {
+	tests := []struct {
+		query, name, want string
+		found             bool
+	}{
+		{"\u212a=wrong&k=right", "k", "right", true},
+		{"\u017f=wrong&S=right", "s", "right", true},
+		{"\u212a=only", "k", "", false},
+		{"KEY=1", "key", "1", true},
+		{"\u00c9=upper", "\u00e9", "", false},
+		{"\u00e9=same", "\u00e9", "same", true},
+	}
+	for _, tt := range tests {
+		got, found := rawQueryArg(tt.query, tt.name)
+		if got != tt.want || found != tt.found {
+			t.Errorf("rawQueryArg(%q, %q) = %q, %v; want %q, %v", tt.query, tt.name, got, found, tt.want, tt.found)
+		}
+	}
+}

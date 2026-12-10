@@ -58,6 +58,37 @@ do
   end
 end
 
+-- ngx.timer.every: like nginx, the next run is scheduled when a run starts,
+-- not when it finishes, so a slow callback does not push later runs back.
+do
+  local timer = golapis.timer
+  local at = timer.at
+
+  function timer.every(delay, callback, ...)
+    local seconds = tonumber(delay)
+    if not seconds then
+      error("bad argument #1 to 'every' (number expected, got " .. type(delay) .. ")", 2)
+    end
+    if seconds >= 0 and seconds < 0.001 then
+      error("delay cannot be zero", 2)
+    end
+    if type(callback) ~= "function" or debug.getinfo(callback, "S").what == "C" then
+      error("bad argument #2 to 'every' (Lua function expected)", 2)
+    end
+    local nargs, args = select("#", ...), { ... }
+    local function tick(premature)
+      if not premature then
+        local ok, err = at(seconds, tick)
+        if not ok and err ~= "process exiting" then
+          golapis.log(golapis.CRIT, "failed to create the next timer of delay ", seconds, "s: ", err)
+        end
+      end
+      return callback(premature, unpack(args, 1, nargs))
+    end
+    return at(seconds, tick)
+  end
+end
+
 -- Libraries written for OpenResty load the semaphore via require
 package.preload["ngx.semaphore"] = function()
   return golapis.semaphore
